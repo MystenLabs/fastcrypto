@@ -104,6 +104,10 @@ pub mod secp256k1_group_tests;
 #[path = "tests/merkle_tests.rs"]
 pub mod merkle_tests;
 
+#[cfg(test)]
+#[path = "tests/falcon512_verify_tests.rs"]
+pub mod falcon512_verify_tests;
+
 pub mod traits;
 
 #[cfg(feature = "aes")]
@@ -113,6 +117,7 @@ pub mod bulletproofs;
 pub mod ed25519;
 pub mod encoding;
 pub mod error;
+mod falcon512;
 pub mod groups;
 pub mod hash;
 pub mod hmac;
