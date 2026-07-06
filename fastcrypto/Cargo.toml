@@ -64,6 +64,11 @@ bulletproofs = "5.0.0"
 merlin = "3.0.0"
 itertools.workspace = true
 
+# Falcon-512 signing/keygen (PQClean C bindings). Verification uses the
+# in-crate `falcon512::verify` module instead.
+pqcrypto-falcon = "0.4"
+pqcrypto-traits = "0.3"
+
 # Required for the aes feature
 aes = { version = "0.8.2", optional = true }
 ctr = { version = "0.9.2", optional = true }
