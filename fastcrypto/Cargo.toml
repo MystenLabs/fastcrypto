@@ -68,8 +68,10 @@ itertools.workspace = true
 # default build stays pure Rust. Verification uses the in-crate
 # `falcon512::verify` module instead. default-features = false drops the
 # AVX2/NEON dispatch and keeps the single portable "clean" code path; `std`
-# stays on for the system RNG.
-pqcrypto-falcon = { version = "0.4.1", default-features = false, features = ["std"], optional = true }
+# stays on for the system RNG. Pinned exactly: falcon512::sign binds internal
+# symbols of the vendored PQClean sources (seeded keygen; see sign/mod.rs), so
+# a version bump could silently change the consensus-critical seed -> key map.
+pqcrypto-falcon = { version = "=0.4.1", default-features = false, features = ["std"], optional = true }
 pqcrypto-traits = { version = "0.3", optional = true }
 
 # Required for the aes feature
@@ -147,6 +149,8 @@ aes = ["dep:aes", "dep:cbc", "dep:aes-gcm", "dep:ctr", "dep:aes-gcm-siv"]
 wasm = ["dep:getrandom"]
 
 [dev-dependencies]
+# The Falcon KAT cross-check reimplements the NIST AES-256-CTR DRBG.
+aes = "0.8.2"
 criterion = "0.5.1"
 # The test-vectors feature provides known multiples of the generator for the secp256k1 group tests.
 k256 = { version = "0.11.6", features = ["ecdsa", "sha256", "keccak256", "test-vectors"] }
