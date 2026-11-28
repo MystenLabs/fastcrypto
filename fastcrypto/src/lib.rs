@@ -57,6 +57,10 @@ pub mod encoding_tests;
 pub mod ristretto255_reference;
 
 #[cfg(test)]
+#[path = "tests/ecvrf_reference.rs"]
+pub mod ecvrf_reference;
+
+#[cfg(test)]
 #[path = "tests/ristretto255_tests.rs"]
 pub mod ristretto255_tests;
 
