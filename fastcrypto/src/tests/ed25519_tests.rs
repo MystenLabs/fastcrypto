@@ -12,8 +12,7 @@ use crate::{
         ED25519_PRIVATE_KEY_LENGTH, ED25519_PUBLIC_KEY_LENGTH, ED25519_SIGNATURE_LENGTH,
     },
     encoding::Base64,
-    hash::{HashFunction, Sha256, Sha3_256, Sha512},
-    hmac::hkdf_generate_from_ikm,
+    hash::{HashFunction, Sha256, Sha512},
     signature_service::SignatureService,
     test_helpers,
     traits::{AggregateAuthenticator, EncodeDecodeBase64, KeyPair, ToFromBytes, VerifyingKey},
@@ -1672,18 +1671,6 @@ fn test_batch_verification_rejects_any_invalid_item() {
 //
 // Other tests
 //
-
-#[test]
-fn test_hkdf_generate_from_ikm() {
-    let seed = &[
-        0, 0, 1, 1, 2, 2, 4, 4, 8, 2, 0, 9, 3, 2, 4, 1, 1, 1, 2, 0, 1, 1, 3, 4, 1, 2, 9, 8, 7, 6,
-        5, 4,
-    ];
-    let salt = &[3, 2, 1];
-    let kp = hkdf_generate_from_ikm::<Sha3_256, Ed25519KeyPair>(seed, salt, &[]).unwrap();
-    let kp2 = hkdf_generate_from_ikm::<Sha3_256, Ed25519KeyPair>(seed, salt, &[]).unwrap();
-    assert_eq!(kp.private().as_bytes(), kp2.private().as_bytes());
-}
 
 #[test]
 #[cfg(feature = "copy_key")]

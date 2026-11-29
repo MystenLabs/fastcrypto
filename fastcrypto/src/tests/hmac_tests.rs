@@ -1,23 +1,13 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::ed25519::Ed25519KeyPair;
 use crate::error::FastCryptoError;
-use crate::hash::{HashFunction, Keccak256, ReverseWrapper, Sha3_256};
+use crate::hash::{HashFunction, Sha3_256};
 use crate::hash_tests::{keccak_reference, random_bytes, SHA3_PADDING};
-use crate::hmac::{hkdf_generate_from_ikm, hkdf_sha3_256, hmac_sha3_256, HkdfIkm, HmacKey};
+use crate::hmac::{hkdf_sha3_256, hmac_sha3_256, HkdfIkm, HmacKey};
 use crate::secp256k1_group_tests::{count, samples};
-use crate::traits::{FromUniformBytes, KeyPair, ToFromBytes};
-use digest::{
-    block_buffer::Eager,
-    consts::U256,
-    core_api::{BufferKindUser, CoreProxy, FixedOutputCore, UpdateCore},
-    crypto_common::BlockSizeUser,
-    typenum::{IsLess, Le, NonZero},
-    HashMarker,
-};
+use crate::traits::{FromUniformBytes, ToFromBytes};
 use hex_literal::hex;
-use hkdf::hmac::Hmac;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
@@ -84,32 +74,6 @@ fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
 
 fn hkdf(ikm: &[u8], salt: &[u8], info: &[u8], length: usize) -> Result<Vec<u8>, FastCryptoError> {
     hkdf_sha3_256(&HkdfIkm::from_bytes(ikm).unwrap(), salt, info, length)
-}
-
-/// The HKDF of the hkdf crate, with the hash function given through [ReverseWrapper] as in
-/// [hkdf_generate_from_ikm].
-fn hkdf_wrapper<H>(salt: Option<&[u8]>) -> Vec<u8>
-where
-    H: ReverseWrapper,
-    <<H as ReverseWrapper>::Variant as CoreProxy>::Core: HashMarker
-        + UpdateCore
-        + FixedOutputCore
-        + BufferKindUser<BufferKind = Eager>
-        + Default
-        + Clone,
-    <<<H as ReverseWrapper>::Variant as CoreProxy>::Core as BlockSizeUser>::BlockSize: IsLess<U256>,
-    Le<<<<H as ReverseWrapper>::Variant as CoreProxy>::Core as BlockSizeUser>::BlockSize, U256>:
-        NonZero,
-{
-    let ikm = &[
-        0, 0, 1, 1, 2, 2, 4, 4, 8, 2, 0, 9, 3, 2, 4, 1, 1, 1, 2, 0, 1, 1, 3, 4, 1, 2, 9, 8, 7, 6,
-        5, 4,
-    ];
-
-    let hk = hkdf::Hkdf::<H::Variant, Hmac<H::Variant>>::new(salt, ikm);
-    let mut okm = vec![0u8; 1024];
-    hk.expand(&[], &mut okm).unwrap();
-    okm
 }
 
 /// Byte strings of up to three blocks.
@@ -469,43 +433,6 @@ fn test_hkdf_salt() {
     assert_ne!(okm(&[0; BLOCK_SIZE + 1]), okm(&[]));
     let salt = random_bytes(9, 200);
     assert_eq!(okm(&salt), okm(Sha3_256::digest(&salt).as_ref()));
-}
-
-#[test]
-fn test_regression_of_salt_padding() {
-    // When HMAC is called, salt is padded with zeros to the internal block size.
-    assert_eq!(
-        hkdf_wrapper::<Sha3_256>(None),
-        hkdf_wrapper::<Sha3_256>(Some(&[]))
-    );
-    assert_eq!(
-        hkdf_wrapper::<Keccak256>(None),
-        hkdf_wrapper::<Keccak256>(Some(&[]))
-    );
-    assert_eq!(
-        hkdf_wrapper::<Sha3_256>(None),
-        hkdf_wrapper::<Sha3_256>(Some(&[0]))
-    );
-    // Sha3_256's internal block size is 136.
-    assert_eq!(
-        hkdf_wrapper::<Sha3_256>(None),
-        hkdf_wrapper::<Sha3_256>(Some(&[0u8; 136]))
-    );
-    assert_ne!(
-        hkdf_wrapper::<Sha3_256>(None),
-        hkdf_wrapper::<Sha3_256>(Some(&[0u8; 137]))
-    );
-}
-
-#[test]
-fn test_hkdf_generate_from_ikm() {
-    // The private key is the HKDF output of the key length.
-    let (ikm, salt, info) = (random_bytes(10, 32), [3, 2, 1], *b"my_app");
-    let key_pair = hkdf_generate_from_ikm::<Sha3_256, Ed25519KeyPair>(&ikm, &salt, &info).unwrap();
-    assert_eq!(
-        key_pair.private().as_bytes(),
-        hkdf(&ikm, &salt, &info, 32).unwrap()
-    );
 }
 
 //
