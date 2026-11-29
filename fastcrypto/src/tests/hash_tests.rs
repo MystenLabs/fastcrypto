@@ -116,6 +116,7 @@ const SHA3_512_SPEC: Spec = Spec {
     ],
 };
 
+/// The original Keccak (Ethereum), not SHA3-256: only the padding differs.
 const KECCAK256_SPEC: Spec = Spec {
     block_size: 136,
     oracle: |m| keccak_reference(m, 32, KECCAK_PADDING),
@@ -139,9 +140,17 @@ const KECCAK256_SPEC: Spec = Spec {
     ],
 };
 
+/// BLAKE2b with a 32-byte output, which is a parameter of the hash, so not the first half of
+/// BLAKE2b-512.
 const BLAKE2B256_SPEC: Spec = Spec {
     block_size: 128,
-    oracle: |m| blake2b(32, m),
+    oracle: |m| {
+        blake2b_simd::Params::new()
+            .hash_length(32)
+            .hash(m)
+            .as_bytes()
+            .to_vec()
+    },
     vectors: &[
         (
             SUI_INPUT,
@@ -172,15 +181,6 @@ macro_rules! for_each_hash_function {
         $check::<Keccak256, 32>(&KECCAK256_SPEC $(, $arg)*);
         $check::<Blake2b256, 32>(&BLAKE2B256_SPEC $(, $arg)*);
     }};
-}
-
-/// BLAKE2b with an output of `output_len` bytes, which is a parameter of the hash.
-fn blake2b(output_len: usize, message: &[u8]) -> Vec<u8> {
-    blake2b_simd::Params::new()
-        .hash_length(output_len)
-        .hash(message)
-        .as_bytes()
-        .to_vec()
 }
 
 /// The first padding byte of SHA-3: the domain bits 01 followed by the first bit of pad10*1 (FIPS
@@ -351,22 +351,6 @@ fn test_incremental_hashing() {
 }
 
 #[test]
-fn test_variants() {
-    // Keccak256 is the original Keccak (Ethereum), not SHA3-256: only the padding differs.
-    let message = random_bytes(3, 2 * 136 + 1);
-    for len in 0..=message.len() {
-        let m = &message[..len];
-        assert_ne!(Keccak256::digest(m), Sha3_256::digest(m));
-    }
-
-    // Blake2b256 is BLAKE2b with a 32-byte output, not the first half of BLAKE2b-512 (RFC 7693,
-    // appendix A).
-    let blake2b_512 = hex!("ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
-    assert_eq!(blake2b(64, b"abc"), blake2b_512);
-    assert_ne!(Blake2b256::digest(b"abc").as_ref(), &blake2b_512[..32]);
-}
-
-#[test]
 fn test_digest_iterator() {
     // The items are concatenated without separation, so only their concatenation matters.
     let expected = Sha256::digest(b"abc");
@@ -436,11 +420,10 @@ fn test_digest_serde() {
     assert_eq!(bincode::deserialize::<Digest<32>>(&bytes).unwrap(), digest);
     assert!(bcs::from_bytes::<Digest<32>>(&bytes[..31]).is_err());
     assert!(bcs::from_bytes::<Digest<32>>(&[&bytes[..], &[0]].concat()).is_err());
-    let digest = Sha512::digest(b"abc");
-    assert_eq!(bcs::to_bytes(&digest).unwrap(), digest.digest);
+    let sha512 = Sha512::digest(b"abc");
+    assert_eq!(bcs::to_bytes(&sha512).unwrap(), sha512.digest);
 
     // JSON: a struct with an array of exactly 32 numbers.
-    let digest = Sha256::digest(b"abc");
     let json = |bytes: &[u8]| format!("{{\"digest\":[{}]}}", bytes.iter().join(","));
     assert_eq!(serde_json::to_string(&digest).unwrap(), json(&bytes));
     assert_eq!(

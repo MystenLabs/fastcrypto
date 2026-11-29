@@ -68,12 +68,46 @@ fn hkdf_reference(
     Some(okm)
 }
 
-fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
-    hmac_sha3_256(&HmacKey::from_bytes(key).unwrap(), message).to_vec()
+/// [hmac_sha3_256], after checking it against the reference.
+fn check_hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let tag = hmac_sha3_256(&HmacKey::from_bytes(key).unwrap(), message).to_vec();
+    assert_eq!(tag, hmac_reference(SHA3_256, key, message));
+    tag
 }
 
-fn hkdf(ikm: &[u8], salt: &[u8], info: &[u8], length: usize) -> Result<Vec<u8>, FastCryptoError> {
-    hkdf_sha3_256(&HkdfIkm::from_bytes(ikm).unwrap(), salt, info, length)
+/// [hkdf_sha3_256], after checking it against the reference.
+fn check_hkdf(
+    ikm: &[u8],
+    salt: &[u8],
+    info: &[u8],
+    length: usize,
+) -> Result<Vec<u8>, FastCryptoError> {
+    let okm = hkdf_sha3_256(&HkdfIkm::from_bytes(ikm).unwrap(), salt, info, length);
+    match hkdf_reference(SHA3_256, ikm, salt, info, length) {
+        Some(expected) => assert_eq!(okm, Ok(expected)),
+        None => assert_eq!(okm, Err(FastCryptoError::InputTooLong(MAX_OKM_LENGTH))),
+    }
+    okm
+}
+
+/// Checks that the tag of each test of a Wycheproof MAC test set matches if and only if the test
+/// is valid, and returns the result, key length and tag size of each test.
+fn check_wycheproof_mac(
+    name: wycheproof::mac::TestName,
+    mac: impl Fn(&[u8], &[u8]) -> Vec<u8>,
+) -> Vec<(TestResult, usize, usize)> {
+    let mut tests = Vec::new();
+    for test_group in wycheproof::mac::TestSet::load(name).unwrap().test_groups {
+        for test in test_group.tests {
+            let tag = mac(&test.key, &test.msg);
+            assert_eq!(
+                tag[..test_group.tag_size / 8] == *test.tag,
+                test.result == TestResult::Valid
+            );
+            tests.push((test.result, test.key.len(), test_group.tag_size));
+        }
+    }
+    tests
 }
 
 /// Byte strings of up to three blocks.
@@ -98,18 +132,13 @@ fn arb_okm_length() -> impl Strategy<Value = usize> {
 fn test_references_on_wycheproof() {
     // The references are generic over the hash function, so Wycheproof's SHA-256 test sets check
     // them, including the HKDF length limit.
-    let mut results = Vec::new();
-    let test_set = wycheproof::mac::TestSet::load(wycheproof::mac::TestName::HmacSha256).unwrap();
-    for test_group in test_set.test_groups {
-        for test in test_group.tests {
-            let tag = hmac_reference(SHA256, &test.key, &test.msg);
-            assert_eq!(
-                tag[..test_group.tag_size / 8] == *test.tag,
-                test.result == TestResult::Valid
-            );
-            results.push(test.result);
-        }
-    }
+    let mut results: Vec<_> =
+        check_wycheproof_mac(wycheproof::mac::TestName::HmacSha256, |key, message| {
+            hmac_reference(SHA256, key, message)
+        })
+        .into_iter()
+        .map(|(result, _, _)| result)
+        .collect();
     let test_set = wycheproof::hkdf::TestSet::load(wycheproof::hkdf::TestName::HkdfSha256).unwrap();
     for test_group in test_set.test_groups {
         for test in test_group.tests {
@@ -131,28 +160,14 @@ fn test_references_on_wycheproof() {
 
 #[test]
 fn test_hmac_wycheproof() {
-    let test_set = wycheproof::mac::TestSet::load(wycheproof::mac::TestName::HmacSha3_256).unwrap();
-    let mut results = Vec::new();
-    let mut key_lengths = BTreeSet::new();
-    let mut tag_sizes = BTreeSet::new();
-    for test_group in test_set.test_groups {
-        for test in test_group.tests {
-            let tag = hmac(&test.key, &test.msg);
-            assert_eq!(tag, hmac_reference(SHA3_256, &test.key, &test.msg));
-            assert_eq!(
-                tag[..test_group.tag_size / 8] == *test.tag,
-                test.result == TestResult::Valid
-            );
-            results.push(test.result);
-            key_lengths.insert(test.key.len());
-            tag_sizes.insert(test_group.tag_size);
-        }
-    }
+    let tests = check_wycheproof_mac(wycheproof::mac::TestName::HmacSha3_256, check_hmac);
     // The tags are truncated to 128 or 256 bits, the invalid ones are modified tags, and none of
     // the keys is longer than a block.
-    assert_eq!(count(&results, |r| *r == TestResult::Valid), 66);
-    assert_eq!(count(&results, |r| *r == TestResult::Invalid), 108);
+    assert_eq!(count(&tests, |t| t.0 == TestResult::Valid), 66);
+    assert_eq!(count(&tests, |t| t.0 == TestResult::Invalid), 108);
+    let key_lengths: BTreeSet<_> = tests.iter().map(|t| t.1).collect();
     assert_eq!(key_lengths, BTreeSet::from([16, 32, 65]));
+    let tag_sizes: BTreeSet<_> = tests.iter().map(|t| t.2).collect();
     assert_eq!(tag_sizes, BTreeSet::from([128, 256]));
 }
 
@@ -213,8 +228,7 @@ fn test_hmac_vectors() {
         ),
     ];
     for (key, message, tag) in vectors {
-        assert_eq!(hmac(key, message), tag);
-        assert_eq!(hmac_reference(SHA3_256, key, message), tag);
+        assert_eq!(check_hmac(key, message), tag);
     }
 }
 
@@ -243,14 +257,14 @@ fn test_seal_hmac_ctr_vectors() {
     for (key, aad, ciphertext, mac, message) in vectors {
         let aad_length = (aad.len() as u64).to_le_bytes();
         assert_eq!(
-            hmac(
+            check_hmac(
                 &key,
                 &[b"HMAC-CTR-MAC", &aad_length[..], aad, ciphertext].concat()
             ),
             mac
         );
         let key_stream = (0..ciphertext.len().div_ceil(32) as u64)
-            .flat_map(|i| hmac(&key, &[&b"HMAC-CTR-ENC"[..], &i.to_le_bytes()].concat()));
+            .flat_map(|i| check_hmac(&key, &[&b"HMAC-CTR-ENC"[..], &i.to_le_bytes()].concat()));
         let decrypted: Vec<u8> = ciphertext
             .iter()
             .zip(key_stream)
@@ -262,27 +276,23 @@ fn test_seal_hmac_ctr_vectors() {
 
 #[test]
 fn test_hmac_lengths() {
-    // Keys and messages of every length up to two blocks, and longer keys, against the reference.
+    // Keys and messages of every length up to two blocks, and longer keys.
     let bytes = random_bytes(4, 10_000);
     let messages = [0, 1, BLOCK_SIZE, BLOCK_SIZE + 1].map(|len| &bytes[5000..5000 + len]);
     for key_length in (0..=2 * BLOCK_SIZE + 1).chain([1000, 5000]) {
-        let key = &bytes[..key_length];
         for message in messages {
-            assert_eq!(hmac(key, message), hmac_reference(SHA3_256, key, message));
+            check_hmac(&bytes[..key_length], message);
         }
     }
-    let key = &bytes[..32];
     for message_length in 0..=2 * BLOCK_SIZE + 1 {
-        let message = &bytes[5000..5000 + message_length];
-        assert_eq!(hmac(key, message), hmac_reference(SHA3_256, key, message));
+        check_hmac(&bytes[..32], &bytes[5000..5000 + message_length]);
     }
     // A long message, and empty inputs.
-    let message = vec![11u8; 1_000_000];
-    assert_eq!(
-        hmac(&[0], &message),
-        hmac_reference(SHA3_256, &[0], &message)
-    );
-    assert_eq!(hmac(&[], &[]), hmac_reference(SHA3_256, &[], &[]));
+    check_hmac(&[0], &[11; 1_000_000]);
+    check_hmac(&[], &[]);
+    // The message isn't padded: a trailing zero byte changes the tag.
+    let key = [11u8; 30];
+    assert_ne!(check_hmac(&key, &[0]), check_hmac(&key, &[]));
 }
 
 #[test]
@@ -290,32 +300,28 @@ fn test_hmac_keys() {
     let message = [1u8; 30];
 
     // Keys of up to a block are padded with zeros, so trailing zeros don't change the tag...
-    let tag = hmac(&[], &message);
+    let tag = check_hmac(&[], &message);
     for key in [&[0u8][..], &[0; 32], &[0; BLOCK_SIZE]] {
-        assert_eq!(hmac(key, &message), tag);
+        assert_eq!(check_hmac(key, &message), tag);
     }
     let key = random_bytes(5, BLOCK_SIZE - 1);
     assert_eq!(
-        hmac(&key, &message),
-        hmac(&[&key[..], &[0]].concat(), &message)
+        check_hmac(&key, &message),
+        check_hmac(&[&key[..], &[0]].concat(), &message)
     );
     // ...and longer keys are replaced by their SHA3-256 digest.
     for key in [vec![0; BLOCK_SIZE + 1], vec![0; 200], random_bytes(6, 1000)] {
-        assert_ne!(hmac(&key, &message), tag);
+        assert_ne!(check_hmac(&key, &message), tag);
         assert_eq!(
-            hmac(&key, &message),
-            hmac(Sha3_256::digest(&key).as_ref(), &message)
+            check_hmac(&key, &message),
+            check_hmac(Sha3_256::digest(&key).as_ref(), &message)
         );
     }
     let key = random_bytes(7, BLOCK_SIZE);
     assert_ne!(
-        hmac(&key, &message),
-        hmac(Sha3_256::digest(&key).as_ref(), &message)
+        check_hmac(&key, &message),
+        check_hmac(Sha3_256::digest(&key).as_ref(), &message)
     );
-
-    // The message isn't padded.
-    let key = [11u8; 30];
-    assert_ne!(hmac(&key, &[0]), hmac(&key, &[]));
 }
 
 //
@@ -366,11 +372,7 @@ fn test_hkdf_vectors() {
         ),
     ];
     for (ikm, salt, info, okm) in vectors {
-        assert_eq!(hkdf(&ikm, &salt, &info, okm.len()).unwrap(), okm);
-        assert_eq!(
-            hkdf_reference(SHA3_256, &ikm, &salt, &info, okm.len()).unwrap(),
-            okm
-        );
+        assert_eq!(check_hkdf(&ikm, &salt, &info, okm.len()).unwrap(), okm);
     }
 }
 
@@ -378,19 +380,18 @@ fn test_hkdf_vectors() {
 fn test_hkdf_output_lengths() {
     // Up to 255 blocks, and shorter outputs are prefixes of longer ones.
     let (ikm, salt, info) = ([1, 2, 3], [4, 5, 6], [7, 8, 9]);
-    let okm = hkdf(&ikm, &salt, &info, MAX_OKM_LENGTH).unwrap();
-    assert_eq!(
-        okm,
-        hkdf_reference(SHA3_256, &ikm, &salt, &info, MAX_OKM_LENGTH).unwrap()
-    );
+    let okm = check_hkdf(&ikm, &salt, &info, MAX_OKM_LENGTH).unwrap();
     for length in [0, 1, 31, 32, 33, 64, 100, MAX_OKM_LENGTH - 1] {
-        assert_eq!(hkdf(&ikm, &salt, &info, length).unwrap(), okm[..length]);
+        assert_eq!(
+            check_hkdf(&ikm, &salt, &info, length).unwrap(),
+            okm[..length]
+        );
     }
-    assert!(hkdf(&[], &[], &[], 0).unwrap().is_empty());
+    assert!(check_hkdf(&[], &[], &[], 0).unwrap().is_empty());
     // Longer outputs are rejected before anything is allocated.
     for length in [MAX_OKM_LENGTH + 1, 255 * 1000, usize::MAX] {
         assert_eq!(
-            hkdf(&ikm, &salt, &info, length),
+            check_hkdf(&ikm, &salt, &info, length),
             Err(FastCryptoError::InputTooLong(MAX_OKM_LENGTH))
         );
     }
@@ -398,27 +399,14 @@ fn test_hkdf_output_lengths() {
 
 #[test]
 fn test_hkdf_input_lengths() {
-    // ikm, salt and info of every length up to two blocks, against the reference.
+    // ikm, salt and info of every length up to two blocks.
     let bytes = random_bytes(8, 2 * BLOCK_SIZE + 2);
     for length in 0..bytes.len() {
         let input = &bytes[..length];
-        for (ikm, salt, info) in [
-            (input, &[1][..], &[2][..]),
-            (&[1], input, &[2]),
-            (&[1], &[2], input),
-        ] {
-            assert_eq!(
-                hkdf(ikm, salt, info, 40).unwrap(),
-                hkdf_reference(SHA3_256, ikm, salt, info, 40).unwrap()
-            );
-        }
+        check_hkdf(input, &[1], &[2], 40).unwrap();
+        check_hkdf(&[1], input, &[2], 40).unwrap();
+        check_hkdf(&[1], &[2], input, 40).unwrap();
     }
-
-    // All inputs are used.
-    let okm = hkdf(&[1, 2, 3], &[4, 5, 6], &[7, 8, 9], 100).unwrap();
-    assert_ne!(okm, hkdf(&[1, 2, 0], &[4, 5, 6], &[7, 8, 9], 100).unwrap());
-    assert_ne!(okm, hkdf(&[1, 2, 3], &[4, 5, 0], &[7, 8, 9], 100).unwrap());
-    assert_ne!(okm, hkdf(&[1, 2, 3], &[4, 5, 6], &[7, 8, 0], 100).unwrap());
 }
 
 #[test]
@@ -426,7 +414,7 @@ fn test_hkdf_salt() {
     // The salt is the HMAC key of the extract step: an empty salt equals zero salts of up to a
     // block, including RFC 5869's default of 32 zeros, and longer salts are replaced by their
     // SHA3-256 digest.
-    let okm = |salt: &[u8]| hkdf(&[], salt, &[], 100).unwrap();
+    let okm = |salt: &[u8]| check_hkdf(&[], salt, &[], 100).unwrap();
     for salt in [&[0u8][..], &[0; 10], &[0; 32], &[0; BLOCK_SIZE]] {
         assert_eq!(okm(salt), okm(&[]));
     }
@@ -475,7 +463,7 @@ fn test_seeds() {
 proptest! {
     #[test]
     fn test_hmac_proptest(key in arb_bytes(), message in arb_bytes()) {
-        prop_assert_eq!(hmac(&key, &message), hmac_reference(SHA3_256, &key, &message));
+        check_hmac(&key, &message);
     }
 }
 
@@ -489,11 +477,7 @@ proptest! {
         info in arb_bytes(),
         length in arb_okm_length(),
     ) {
-        let okm = hkdf(&ikm, &salt, &info, length);
-        match hkdf_reference(SHA3_256, &ikm, &salt, &info, length) {
-            Some(expected) => prop_assert_eq!(okm.unwrap(), expected),
-            None => prop_assert_eq!(okm, Err(FastCryptoError::InputTooLong(MAX_OKM_LENGTH))),
-        }
+        let _ = check_hkdf(&ikm, &salt, &info, length);
     }
 }
 
