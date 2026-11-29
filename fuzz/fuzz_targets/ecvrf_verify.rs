@@ -184,8 +184,7 @@ fuzz_target!(|input: Input| {
     assert_eq!(bcs::to_bytes(&decoded).unwrap(), proof);
     let (gamma, _, _) = ecvrf_reference::decode_proof(&proof).unwrap();
     assert_eq!(decoded.to_hash(), ecvrf_reference::proof_to_hash(&gamma));
-    let valid = expected == Ok(true) || ecvrf_reference::verify(&pk, &alpha, &proof).is_some();
-    let expected = if valid {
+    let expected = if ecvrf_reference::verify(&pk, &alpha, &proof).is_some() {
         Ok(())
     } else if pk == [0; 32] {
         Err(FastCryptoError::InvalidInput)

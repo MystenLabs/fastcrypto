@@ -68,27 +68,19 @@ pub fn proof_to_hash(gamma: &Point) -> [u8; 64] {
 
 /// ECVRF_prove, section 5.1.
 pub fn prove(x: &Scalar, alpha: &[u8]) -> [u8; PROOF_LENGTH] {
-    prove_with(x, alpha, |h_string| nonce(x, h_string))
+    let h = encode_to_curve(&public_key(x), alpha);
+    prove_with_nonce(x, alpha, &nonce(x, &h.encode()))
 }
 
 /// ECVRF_prove with the nonce k instead of ECVRF_nonce_generation. A prover who knows x can make
 /// such a proof for any k, and it is valid.
 pub fn prove_with_nonce(x: &Scalar, alpha: &[u8], k: &Scalar) -> [u8; PROOF_LENGTH] {
-    prove_with(x, alpha, |_| *k)
-}
-
-fn prove_with(
-    x: &Scalar,
-    alpha: &[u8],
-    nonce: impl FnOnce(&[u8; 32]) -> Scalar,
-) -> [u8; PROOF_LENGTH] {
     let b = Point::generator();
     let y = b * *x;
     let h = encode_to_curve(&y.encode(), alpha);
     let gamma = h * *x;
-    let k = nonce(&h.encode());
-    let c = challenge([&y, &h, &gamma, &(b * k), &(h * k)]);
-    let s = k + reduce_scalar(&c) * x;
+    let c = challenge([&y, &h, &gamma, &(b * *k), &(h * *k)]);
+    let s = *k + reduce_scalar(&c) * x;
     [gamma.encode().as_slice(), &c, &encode_scalar(&s)]
         .concat()
         .try_into()

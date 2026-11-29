@@ -91,7 +91,7 @@ fn check(hash: &[u8], alpha: &[u8], pk: &[u8], proof: &[u8]) -> Result<bool, u64
     ) {
         let (gamma, _, _) = reference::decode_proof(proof).unwrap();
         assert_eq!(decoded.to_hash(), reference::proof_to_hash(&gamma));
-        let valid = expected == Ok(true) || reference::verify(pk, alpha, proof).is_some();
+        let valid = reference::verify(pk, alpha, proof).is_some();
         let error = if pk == [0; 32] {
             InvalidInput
         } else {
@@ -327,18 +327,18 @@ fn test_key_pair_with_other_public_key() {
 
 #[test]
 fn test_vectors() {
-    for vector in &VECTORS {
-        let Vector {
-            pk,
-            alpha,
-            proof,
-            output,
-            ..
-        } = *vector;
+    for Vector {
+        sk,
+        pk,
+        alpha,
+        proof,
+        output,
+    } in VECTORS
+    {
         assert_eq!(check(&output, alpha, &pk, &proof), Ok(true));
         assert_eq!(check(INVALID_OUTPUT, alpha, &pk, &proof), Ok(false));
 
-        if let Some(sk) = vector.sk {
+        if let Some(sk) = sk {
             let kp = key_pair(&sk);
             assert_eq!(bcs::to_bytes(&kp.pk).unwrap(), pk);
             let (actual_output, actual_proof) = kp.output(alpha);
@@ -462,15 +462,16 @@ fn test_invalid_proofs() {
 
 #[test]
 fn test_output_is_unique() {
-    for vector in VECTORS.iter().filter(|v| v.sk.is_some()) {
-        let Vector {
-            pk,
-            alpha,
-            proof,
-            output,
-            ..
-        } = *vector;
-        let x = decode_scalar(&vector.sk.unwrap()).unwrap();
+    for Vector {
+        sk,
+        pk,
+        alpha,
+        proof,
+        output,
+    } in VECTORS
+    {
+        let Some(sk) = sk else { continue };
+        let x = decode_scalar(&sk).unwrap();
 
         // Whoever knows x can make a valid proof with any nonce. Each has the same gamma, so the
         // output is unique but the proof is not.
@@ -506,8 +507,8 @@ type Input = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
 /// Starts from a valid proof, made with the RFC's nonce or another one, and changes nothing (one in
 /// four) or one part: gamma (one in six), c or s, the key, the input, the hash, the length of the
-/// proof, or one bit of the hash, key or proof. New points and scalars come from [arb_bytes]: canonical and non-canonical
-/// encodings, the identity, and integers near l.
+/// proof, or one bit of the hash, key or proof. New points and scalars come from [arb_bytes]:
+/// canonical and non-canonical encodings, the identity, and integers near l.
 fn arb_input() -> impl Strategy<Value = Input> {
     let valid = prop_oneof![
         prop::sample::select(VALID.clone()),
@@ -578,7 +579,7 @@ fn test_proptest_strategies_are_not_vacuous() {
     // The strategies hit the edge cases often enough for the 64 cases of the proptests.
     const SAMPLES: usize = 1000;
     let mut runner = TestRunner::deterministic();
-    let check = |name: &str, hits: usize, min: usize| {
+    let at_least = |name: &str, hits: usize, min: usize| {
         println!("{name}: {hits}");
         assert!(hits >= min);
     };
@@ -589,24 +590,24 @@ fn test_proptest_strategies_are_not_vacuous() {
             v.output == hash[..] && v.alpha == alpha && v.pk == pk[..] && v.proof == proof[..]
         })
     };
-    check("valid", count(&inputs, |i| is(&VALID, i)), 70);
-    check("other nonce", count(&inputs, |i| is(&OTHER_NONCES, i)), 50);
-    check("wrong hash length", count(&inputs, |i| i.0.len() != 64), 40);
+    at_least("valid", count(&inputs, |i| is(&VALID, i)), 70);
+    at_least("other nonce", count(&inputs, |i| is(&OTHER_NONCES, i)), 50);
+    at_least("wrong hash length", count(&inputs, |i| i.0.len() != 64), 40);
     let point = |bytes: &[u8]| <&[u8; 32]>::try_from(bytes).ok().and_then(Point::decode);
-    check("invalid key", count(&inputs, |i| point(&i.2).is_none()), 30);
-    check("identity key", count(&inputs, |i| i.2 == [0; 32]), 3);
-    let full = |i: &Input| i.0.len() == 64 && i.3.len() == PROOF_LENGTH;
-    check(
+    at_least("invalid key", count(&inputs, |i| point(&i.2).is_none()), 30);
+    at_least("identity key", count(&inputs, |i| i.2 == [0; 32]), 3);
+    at_least(
         "wrong proof length",
         count(&inputs, |i| i.3.len() != PROOF_LENGTH),
         40,
     );
-    check(
+    let full = |i: &Input| i.0.len() == 64 && i.3.len() == PROOF_LENGTH;
+    at_least(
         "invalid gamma",
         count(&inputs, |i| full(i) && point(&i.3[..32]).is_none()),
         70,
     );
-    check(
+    at_least(
         "identity gamma",
         count(&inputs, |i| full(i) && i.3[..32] == [0; 32]),
         10,
@@ -620,7 +621,7 @@ fn test_proptest_strategies_are_not_vacuous() {
                 .chain(OTHER_NONCES.iter())
                 .any(|v| v.proof[32..] == i.3[32..] && v.proof[..32] != i.3[..32])
     };
-    check("other gamma", count(&inputs, other_gamma), 25);
+    at_least("other gamma", count(&inputs, other_gamma), 25);
     let s = |i: &Input| decode_scalar(i.3[48..].try_into().unwrap()).is_none();
-    check("s at least l", count(&inputs, |i| full(i) && s(i)), 30);
+    at_least("s at least l", count(&inputs, |i| full(i) && s(i)), 30);
 }
