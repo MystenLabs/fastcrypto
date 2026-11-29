@@ -1426,6 +1426,7 @@ dependencies = [
  "bech32",
  "bincode",
  "blake2",
+ "blake2b_simd",
  "blst",
  "bs58 0.4.0",
  "bulletproofs",
