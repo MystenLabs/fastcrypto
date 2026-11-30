@@ -912,6 +912,7 @@ dependencies = [
  "digest 0.10.7",
  "fastcrypto",
  "fastcrypto-derive",
+ "hmac",
  "mysten-mldsa-native-rs",
  "once_cell",
  "rand 0.8.8",
