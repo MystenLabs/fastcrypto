@@ -2,7 +2,8 @@
 
 Post-quantum signature schemes behind fastcrypto's traits: ML-DSA-65 (FIPS 204), the
 scheme Sui is integrating for quantum-safe accounts, and the SLH-DSA (FIPS 205)
-building blocks for hash-based signatures.
+building blocks for hash-based signatures. It also has WOTS+C one-time signatures, built on the
+same WOTS+ chains.
 
 > [!WARNING]
 > This crate has not been audited and is not ready for production use.
@@ -52,6 +53,22 @@ an upper bound): key generation 105.5 ms, sign 805 ms, verify 761 µs. Slow sign
 and a signature that caching cannot shrink are why this scheme targets Move
 smart-contract vaults rather than the native transaction path.
 
+## WOTS+C one-time signatures
+
+`src/wots_c/` signs with the WOTS+ chains of FIPS 205 at 192 bits, with a target sum in
+place of the checksum chains ([SPHINCS+C](https://eprint.iacr.org/2022/778), Section 3):
+the signer tries randomizers until the 48 digits of the message hash add up to 392, and a
+verifier rejects any signature whose digits do not.
+
+- Sizes: public key 24 B, signature 1,176 B.
+- A signer tries 132 digests on average, and every signature takes the same 328 chain
+  steps to verify.
+- A key signs once. Two signatures on different digests under one key are enough to forge
+  others, and the module leaves it to the caller to rule that out.
+- The module does not say whose keys these are: the owner signs each batch of public keys
+  with a long-term key. That scheme is not fixed. Anything behind fastcrypto's `Signer` and
+  `VerifyingKey` fits, so ML-DSA can give way to SLH-DSA if lattices are ever attacked.
+
 ## Testing
 
 ```bash
@@ -60,6 +77,9 @@ cargo test -p fastcrypto-pq --features native
 
 # only the SLH-DSA building blocks
 cargo test -p fastcrypto-pq sphincs
+
+# only WOTS+C
+cargo test -p fastcrypto-pq wots_c
 ```
 
 Beyond trait mechanics, CI pins the wire format itself: interop vectors produced by
@@ -67,6 +87,11 @@ Beyond trait mechanics, CI pins the wire format itself: interop vectors produced
 reproduce byte for byte through this crate and the wrapper, and its signatures must
 verify here. The ML-DSA known-answer tests live in the wrapper repository; the
 sphincs module's tests live inline with the module.
+
+The WOTS+C chains are checked against NIST's ACVP vectors for SLH-DSA-SHA2-192f: key
+generation rebuilds NIST's public keys, and the WOTS+ signatures inside NIST's signatures
+sit on the same chains. No published vectors cover the target sum, so those tests check
+properties, and one pinned case guards the bytes against regressions.
 
 ## Benchmarks
 
@@ -76,6 +101,9 @@ cargo bench -p fastcrypto-pq --features native --bench mldsa65
 
 # WOTS+ one-time signatures across parameter sets
 cargo bench -p fastcrypto-pq --bench winternitz_ots
+
+# WOTS+C: sign, verify, key generation
+cargo bench -p fastcrypto-pq --bench wots_c
 ```
 
 Measured through this crate on an Apple M2 Max, medians:

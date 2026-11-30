@@ -43,3 +43,7 @@ harness = false
 [[bench]]
 name = "winternitz_ots"
 harness = false
+
+[[bench]]
+name = "wots_c"
+harness = false
