@@ -661,6 +661,18 @@ fn test_v2_inputs_use_extended_issuer_wire_format() {
     let value = serde_json::to_value(&input).unwrap();
     assert_eq!(value["addressSeed"], seed_hex);
 
+    let bytes = bcs::to_bytes(&input).unwrap();
+    let expected = bcs::to_bytes(&(
+        &input.proof_points,
+        &input.ext_iss,
+        &input.header_base64,
+        input.address_seed,
+    ))
+    .unwrap();
+    assert_eq!(bytes, expected);
+    let decoded: ZkLoginInputsV2 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+
     let mut input: ZkLoginInputsV2 =
         serde_json::from_str(&json.replace("issuer", "issuér")).unwrap();
     assert!(input.init().is_err());
