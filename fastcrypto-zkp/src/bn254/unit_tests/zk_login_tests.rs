@@ -18,7 +18,7 @@ use crate::bn254::zk_login_api::{
     verify_zk_login_extended, verify_zk_login_id, verify_zk_login_iss, Bn254Fr, ZkLoginEnv,
 };
 use crate::bn254::{
-    zk_login::{VersionedZkLoginInputs, ZkLoginInputs, ZkLoginInputsV2, JWK},
+    zk_login::{VersionedZkLoginInputs, ZkLoginInputs, ZkLoginInputsV2, ZkLoginProofV2, JWK},
     zk_login_api::verify_zk_login,
 };
 use crate::zk_login_utils::Bn254FrElement;
@@ -567,11 +567,7 @@ fn test_verify_zk_login_id_and_iss() {
 fn test_v2_public_inputs_hash_matches_circuit_fixture() {
     // https://github.com/MystenLabs/zklogin-circuits/blob/98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b/test/circuits/sha256-transcripts.circom.test.js#L244-L326
     let input = ZkLoginInputsV2 {
-        proof_points: super::ZkLoginProof {
-            a: vec![],
-            b: vec![],
-            c: vec![],
-        },
+        proof_points: super::ZkLoginProofV2(Default::default()),
         ext_iss: "\"iss\":\"https://issuer.example\",".to_string(),
         header_base64: "eyJhbGciOiJSUzI1NiIsImtpZCI6ImJlbmNobWFyay1rZXkiLCJ0eXAiOiJKV1QifQ"
             .to_string(),
@@ -651,6 +647,9 @@ fn test_v2_inputs_use_extended_issuer_wire_format() {
         "headerBase64":"eyJhbGciOiJSUzI1NiIsImtpZCI6ImtleSJ9",
         "addressSeed":"0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b"
     }"#;
+    // JSON parsing validates the proof points. Use a real proof.
+    let json = json.replace(r#"{"a":[],"b":[],"c":[]}"#, &dev_v2_proof_points_json());
+    let json = json.as_str();
     let mut input: ZkLoginInputsV2 = serde_json::from_str(json).unwrap();
     input.init().unwrap();
     assert_eq!(input.jwt_details.iss, "https://issuer.example");
@@ -768,6 +767,97 @@ fn test_bitarray_to_bytearray() {
 /// Wallet inputs: test/vectors/sampleWalletInputs.json (max epoch 10) with a random salt.
 const DEV_V2_PROVER_RESPONSE: &str = r##"{"proofPoints":{"a":["3672349573138177599136904591772136128615295541414131525892912980311258613017","5467361857313536954177754187819314022656953804432145065103436331598939779249","1"],"b":[["3621969240695771382761921829801197197415465177139332043220269132643989232448","5424528374566235872088110579249089143759049625077902960702667499406875490381"],["6994112895913652805541628232059927104007885466568574872314282220414329649022","12013973278309517198105543956882880226502234878355137608655172590538533080238"],["1","0"]],"c":["6723038257690032669372610946335699590412556043141499607227581732061744475653","18277134152597580402304962298141919281459611366933030893849925862357869941859","1"]},"extIss":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerBase64":"eyJraWQiOiJzdWkta2V5LWlkLTgxOTIiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9","addressSeed":"0x6cf4834879b9d06e73191ab9403b84dfdb2a113815b40ae1c5b55d1f7e6208f0"}"##;
 
+/// The `proofPoints` value of [DEV_V2_PROVER_RESPONSE] as a JSON string.
+fn dev_v2_proof_points_json() -> String {
+    let response: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    response["proofPoints"].to_string()
+}
+
+#[test]
+fn test_v2_proof_points_wire_formats() {
+    let input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    let proof = &input.proof_points;
+
+    // JSON keeps the Circom decimal form.
+    let json = serde_json::to_value(&input).unwrap();
+    let expected: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    assert_eq!(json["proofPoints"], expected["proofPoints"]);
+
+    // The compressed form is fixed. A change here breaks the V2 wire format.
+    // Each coordinate is little-endian. The top bit is set if y is the larger of y and -y.
+    let expected = concat!(
+        "19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08", // a.x
+        "409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f60108", // b.x.c0
+        "4df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b", // b.x.c1
+        "052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e", // c.x
+    );
+    assert_eq!(Hex::encode(proof.to_bytes()), expected);
+
+    // BCS starts with the 128 compressed bytes, with no length prefix.
+    let bytes = bcs::to_bytes(&input).unwrap();
+    assert_eq!(bytes[..ZkLoginProofV2::BYTE_LENGTH], proof.to_bytes());
+    // BCS encodes the address seed as 32 raw bytes, with no length prefix.
+    let expected_len =
+        ZkLoginProofV2::BYTE_LENGTH + 1 + input.ext_iss.len() + 1 + input.header_base64.len() + 32;
+    assert_eq!(bytes.len(), expected_len);
+    let decoded: ZkLoginInputsV2 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(&decoded.proof_points, proof);
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
+}
+
+#[test]
+fn test_v2_compressed_proof_rejects_bad_encodings() {
+    let input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    let good = input.proof_points.to_bytes();
+    assert!(ZkLoginProofV2::from_bytes(&good).is_ok());
+
+    // The x coordinate of `a` is not less than the field modulus.
+    let mut bad = good;
+    bad[..31].fill(0xff);
+    bad[31] = 0x3f;
+    assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
+
+    // The infinity flag with a nonzero x coordinate is not canonical.
+    let mut bad = [0u8; ZkLoginProofV2::BYTE_LENGTH];
+    bad[..32].copy_from_slice(&good[..32]);
+    bad[31] |= 0x40;
+    bad[31] &= !0x80;
+    bad[32..].copy_from_slice(&good[32..]);
+    assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
+
+    // BCS accepts exactly 128 bytes.
+    let bytes = bcs::to_bytes(&input.proof_points).unwrap();
+    assert_eq!(bytes, good);
+    assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes).is_ok());
+    assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes[..ZkLoginProofV2::BYTE_LENGTH - 1]).is_err());
+    let mut long = bytes.clone();
+    long.push(0);
+    assert!(bcs::from_bytes::<ZkLoginProofV2>(&long).is_err());
+}
+
+#[test]
+fn test_v2_proof_subgroup_check_runs_at_verification() {
+    use ark_bn254::{Fq, Fq2, G2Affine};
+    use ark_serialize::CanonicalSerialize;
+
+    let mut input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    assert!(input.get_proof().is_ok());
+
+    // Find a point on the G2 curve that is not in the order-r subgroup.
+    let b = (1u64..)
+        .find_map(|c0| {
+            G2Affine::get_point_from_x_unchecked(Fq2::new(Fq::from(c0), Fq::from(0)), false)
+        })
+        .unwrap();
+    assert!(b.is_on_curve() && !b.is_in_correct_subgroup_assuming_on_curve());
+
+    // Decoding accepts the point. The subgroup check rejects it.
+    let mut bytes = input.proof_points.to_bytes();
+    b.serialize_compressed(&mut bytes[32..96]).unwrap();
+    input.proof_points = ZkLoginProofV2::from_bytes(&bytes).unwrap();
+    assert!(input.get_proof().is_err());
+}
+
 /// Modulus of the jwt-tester key `sui-key-id-8192`.
 const JWT_TESTER_8192_N: &str = "lViYJOuLB6EZenCimgyWrwOH_QBEkCZxSIEfcQgP5MrZkRlohbrTAN1YpXGRaqugp9A4mRzCmi9ddXscpRBSsLefdPJJLG8lQZ2qrw6X2-6HD5kDFd6-K7JZS-_GOEfr5xGEDm8_MS_SorbmneKspL0n4MPYWH8qke4OBFCwL6WzGBU9rqDuvhYmafmkvVvOtHIqekBxNrCud7Spv43BHdiBM0V-jUquuNM3oK97i_GVLjGfwrGRpR3tK4nva_ryiHh9Ajs68If7-ZhIoLJ05lRsHJJpqsloiEqlCZwhge9zEMnNkoaIzdQr-xLy0GPnr5W0gikjlSGYiInfx9ITADwK3W33xdOB7npM7lqJY73Njbuw8hBQicU8t0M0gvvWfmh1KDeA5IqffZgue-ka9Jj1nrYmZtd0JimQpPDUiGbLv69gQJZcLVQWf9z6mVC4gNm8VU2OafssnolrvNndC3wIm8AgqzVzn_DIOcMQdhIe8jTF3hu1_6R4Id3KoA5Hb3uI2H86-8RjhSG2wKb3zi44yKSmxEDhzl7i450PQX64JK4ftv5jb9vSw5unpikmVvGlGsuvrqWFuWKBcrcXLgyar8pGvRO8fR9ifDHSj-D2fBiLnhK0-iqsJeU8XnfJhUvKxSjXejwsoQeLqlgq9-PgCDP3dE61fkqGpJ1UZjZ44Q9Vh4YLCPAO6oX8btXSkwreuP5m0UtWgFsc-ynWbt6NYS7JlsMtJNWybM4_auqRdil_cPMwFsUgjocztGLeG304YH-GehmyBJyGKuDIiXL9RfLoZ35jKawrWJb4UqckKWV5kOKeXsXdKtMw96ABFumcnhrzxAsqwshS5a2lT8P7Cdd9g3T1JXI7JM1AnJU9_gPXmJoc3yEFNf-JxEf00URoy2xUusyyxYdTswLJp3NQP4VjrAGwnsp7gHKC-V-mJ21FpQCHsV0JQ-1x-E3du9hkpsjTtGkffetEsV8k9enbkudox7WIlsnPcA8y7aY4lnaBqLLSzaj2GOf4KTN4cRpcPzOmSvgcVVYYQXDjRw45X86P1WJG8UDl6Wkl044tAdQRuIxW8QVzBFWWxeXcoagOBKn1_DV0RKUX9Ud4LLauy81rUNfoAcnolz9nippTBEZA_4OOBvXhdngCYaoZyjAkmYdPhKIkghGhKoVVKiEJ1Ua6nUr3zB9WFlTO9lODeV9h0tgKGtKGu3UBeaRCQSMv9gZK-eGIpcqjsqK_rEf4htdDZUBzfOJ0VtCiFYUUBPiuJNuIf9xQGVDE7qZufK1irvGug8jvWSWzB4pGLP75PnPH7B9axnXrxssaIR90Y3Vr9ih_ptzcfNrwD_wiGHUTy698FHu2fXp51HbSEQ";
 
@@ -798,6 +888,12 @@ fn test_verify_dev_v2_prover_response() {
     let inputs = parse(DEV_V2_PROVER_RESPONSE);
     assert_eq!(inputs.get_iss(), iss);
     assert!(verify(&inputs, max_epoch, &ZkLoginEnv::Test).is_ok());
+
+    // The proof still verifies after a BCS round trip.
+    let mut round_trip: VersionedZkLoginInputs =
+        bcs::from_bytes(&bcs::to_bytes(&inputs).unwrap()).unwrap();
+    let round_trip = round_trip.init().unwrap();
+    assert!(verify(&round_trip, max_epoch, &ZkLoginEnv::Test).is_ok());
 
     // No production V2 key exists yet.
     assert!(verify(&inputs, max_epoch, &ZkLoginEnv::Prod).is_err());

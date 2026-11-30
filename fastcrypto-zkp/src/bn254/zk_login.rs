@@ -13,8 +13,8 @@ use crate::bn254::poseidon::poseidon_merkle_tree;
 use crate::bn254::zk_login_api::CircuitVersion;
 use crate::bn254::FieldElement;
 use crate::zk_login_utils::{
-    g1_affine_from_str_projective, g2_affine_from_str_projective, Bn254FrElement, CircomG1,
-    CircomG2,
+    g1_affine_from_str_projective, g1_affine_to_str_projective, g2_affine_from_str_projective,
+    g2_affine_to_str_projective, Bn254FrElement, CircomG1, CircomG2,
 };
 pub use ark_bn254::{Bn254, Fr as Bn254Fr};
 pub use ark_ff::ToConstraintField;
@@ -28,6 +28,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_with::{As, Same};
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::collections::HashMap;
 use std::error::Error;
@@ -613,9 +614,9 @@ impl ZkLoginInputs {
         &self.jwt_details.iss
     }
 
-    /// Get the zk login proof.
-    pub fn get_proof(&self) -> &ZkLoginProof {
-        &self.proof_points
+    /// Get the proof after the point checks.
+    pub fn get_proof(&self) -> FastCryptoResult<Proof<Bn254>> {
+        self.proof_points.as_arkworks()
     }
 
     /// Get the address seed string.
@@ -667,7 +668,8 @@ pub type AddressSeed = [u8; 32];
 #[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZkLoginInputsV2 {
-    proof_points: ZkLoginProof,
+    #[schemars(with = "ZkLoginProof")]
+    proof_points: ZkLoginProofV2,
     ext_iss: String,
     header_base64: String,
     /// A 32-byte seed, represented in JSON as "0x" followed by 64 hex characters.
@@ -690,9 +692,14 @@ impl ZkLoginInputsV2 {
         Ok((jwt_details.iss, jwt_details.kid))
     }
 
-    /// Get the proof.
-    pub(super) fn get_proof(&self) -> &ZkLoginProof {
-        &self.proof_points
+    /// Get the proof after the subgroup check.
+    /// G1 has cofactor 1. Thus, only the G2 point `b` needs the check.
+    pub fn get_proof(&self) -> FastCryptoResult<Proof<Bn254>> {
+        let proof = &self.proof_points.0;
+        if !proof.b.is_in_correct_subgroup_assuming_on_curve() {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        Ok(proof.clone())
     }
 
     /// Calculate the V2 circuit's single public input.
@@ -812,6 +819,77 @@ impl ZkLoginProof {
             b: g2_affine_from_str_projective(&self.b)?,
             c: g1_affine_from_str_projective(&self.c)?,
         })
+    }
+}
+
+impl From<&Proof<Bn254>> for ZkLoginProof {
+    fn from(proof: &Proof<Bn254>) -> Self {
+        ZkLoginProof {
+            a: g1_affine_to_str_projective(&proof.a),
+            b: g2_affine_to_str_projective(&proof.b),
+            c: g1_affine_to_str_projective(&proof.c),
+        }
+    }
+}
+
+/// A V2 Groth16 proof with two wire formats.
+/// JSON uses the Circom decimal form, as [ZkLoginProof] does.
+/// BCS uses the 128-byte arkworks compressed form, with no length prefix.
+/// As in V1, decoding does only cheap checks. Verification does the subgroup check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZkLoginProofV2(Proof<Bn254>);
+
+impl ZkLoginProofV2 {
+    /// The length of a compressed BN254 Groth16 proof: G1 (32) + G2 (64) + G1 (32).
+    pub const BYTE_LENGTH: usize = 128;
+
+    /// Decode the arkworks compressed form.
+    /// Reject a point that is not on the curve. Do not do the subgroup check.
+    /// Reject a non-canonical encoding. Each proof must have only one byte form.
+    pub fn from_bytes(bytes: &[u8; Self::BYTE_LENGTH]) -> FastCryptoResult<Self> {
+        // Decompression computes y from x. Thus, each point is on its curve.
+        let proof = Proof::<Bn254>::deserialize_compressed_unchecked(&bytes[..])
+            .map_err(|_| FastCryptoError::InvalidInput)?;
+        let proof = ZkLoginProofV2(proof);
+        if proof.to_bytes() != *bytes {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        Ok(proof)
+    }
+
+    /// Encode the proof in the arkworks compressed form.
+    pub fn to_bytes(&self) -> [u8; Self::BYTE_LENGTH] {
+        let mut bytes = [0u8; Self::BYTE_LENGTH];
+        self.0
+            .serialize_compressed(&mut bytes[..])
+            .expect("A compressed proof is 128 bytes");
+        bytes
+    }
+}
+
+impl Serialize for ZkLoginProofV2 {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            ZkLoginProof::from(&self.0).serialize(serializer)
+        } else {
+            As::<[Same; Self::BYTE_LENGTH]>::serialize(&self.to_bytes(), serializer)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ZkLoginProofV2 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            let proof = ZkLoginProof::deserialize(deserializer)?;
+            proof
+                .as_arkworks()
+                .map(ZkLoginProofV2)
+                .map_err(serde::de::Error::custom)
+        } else {
+            let bytes: [u8; Self::BYTE_LENGTH] =
+                As::<[Same; Self::BYTE_LENGTH]>::deserialize(deserializer)?;
+            Self::from_bytes(&bytes).map_err(serde::de::Error::custom)
+        }
     }
 }
 
