@@ -858,6 +858,50 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
     assert!(input.get_proof().is_err());
 }
 
+/// The shared v2 vectors. Source: `test/vectors/v2.json` in MystenLabs/zklogin-circuits.
+/// TODO: Record the source commit after the zklogin-circuits proof compression PR merges.
+const V2_VECTORS: &str = include_str!("../zklogin_v2_vectors.json");
+
+#[test]
+fn test_v2_proof_points_vectors() {
+    use crate::zk_login_utils::{Bn254FqElement, CircomG1, CircomG2};
+    use ark_bn254::{Fq2, G1Affine, G1Projective, G2Affine, G2Projective};
+
+    // The decimal inputs are Jacobian coordinates. Do not check the subgroup: two cases have a
+    // G2 point outside the subgroup, and decoding accepts it.
+    let g1 = |value: &serde_json::Value| -> G1Affine {
+        let p: CircomG1 = serde_json::from_value(value.clone()).unwrap();
+        G1Projective::new_unchecked((&p[0]).into(), (&p[1]).into(), (&p[2]).into()).into()
+    };
+    let g2 = |value: &serde_json::Value| -> G2Affine {
+        let p: CircomG2 = serde_json::from_value(value.clone()).unwrap();
+        let fq2 = |c: &Vec<Bn254FqElement>| Fq2::new((&c[0]).into(), (&c[1]).into());
+        G2Projective::new_unchecked(fq2(&p[0]), fq2(&p[1]), fq2(&p[2])).into()
+    };
+
+    let vectors: serde_json::Value = serde_json::from_str(V2_VECTORS).unwrap();
+    let cases = vectors["proofPoints"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let bytes: [u8; ZkLoginProofV2::BYTE_LENGTH] =
+            Hex::decode(case["expected"]["proofPoints"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let proof = ZkLoginProofV2::from_bytes(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+
+        // The decoded points are the decimal inputs.
+        let inputs = &case["inputs"]["proofPoints"];
+        assert_eq!(proof.0.a, g1(&inputs["a"]), "{name}");
+        assert_eq!(proof.0.b, g2(&inputs["b"]), "{name}");
+        assert_eq!(proof.0.c, g1(&inputs["c"]), "{name}");
+
+        // Encoding gives the same bytes.
+        assert_eq!(proof.to_bytes(), bytes, "{name}");
+    }
+}
+
 /// Modulus of the jwt-tester key `sui-key-id-8192`.
 const JWT_TESTER_8192_N: &str = "lViYJOuLB6EZenCimgyWrwOH_QBEkCZxSIEfcQgP5MrZkRlohbrTAN1YpXGRaqugp9A4mRzCmi9ddXscpRBSsLefdPJJLG8lQZ2qrw6X2-6HD5kDFd6-K7JZS-_GOEfr5xGEDm8_MS_SorbmneKspL0n4MPYWH8qke4OBFCwL6WzGBU9rqDuvhYmafmkvVvOtHIqekBxNrCud7Spv43BHdiBM0V-jUquuNM3oK97i_GVLjGfwrGRpR3tK4nva_ryiHh9Ajs68If7-ZhIoLJ05lRsHJJpqsloiEqlCZwhge9zEMnNkoaIzdQr-xLy0GPnr5W0gikjlSGYiInfx9ITADwK3W33xdOB7npM7lqJY73Njbuw8hBQicU8t0M0gvvWfmh1KDeA5IqffZgue-ka9Jj1nrYmZtd0JimQpPDUiGbLv69gQJZcLVQWf9z6mVC4gNm8VU2OafssnolrvNndC3wIm8AgqzVzn_DIOcMQdhIe8jTF3hu1_6R4Id3KoA5Hb3uI2H86-8RjhSG2wKb3zi44yKSmxEDhzl7i450PQX64JK4ftv5jb9vSw5unpikmVvGlGsuvrqWFuWKBcrcXLgyar8pGvRO8fR9ifDHSj-D2fBiLnhK0-iqsJeU8XnfJhUvKxSjXejwsoQeLqlgq9-PgCDP3dE61fkqGpJ1UZjZ44Q9Vh4YLCPAO6oX8btXSkwreuP5m0UtWgFsc-ynWbt6NYS7JlsMtJNWybM4_auqRdil_cPMwFsUgjocztGLeG304YH-GehmyBJyGKuDIiXL9RfLoZ35jKawrWJb4UqckKWV5kOKeXsXdKtMw96ABFumcnhrzxAsqwshS5a2lT8P7Cdd9g3T1JXI7JM1AnJU9_gPXmJoc3yEFNf-JxEf00URoy2xUusyyxYdTswLJp3NQP4VjrAGwnsp7gHKC-V-mJ21FpQCHsV0JQ-1x-E3du9hkpsjTtGkffetEsV8k9enbkudox7WIlsnPcA8y7aY4lnaBqLLSzaj2GOf4KTN4cRpcPzOmSvgcVVYYQXDjRw45X86P1WJG8UDl6Wkl044tAdQRuIxW8QVzBFWWxeXcoagOBKn1_DV0RKUX9Ud4LLauy81rUNfoAcnolz9nippTBEZA_4OOBvXhdngCYaoZyjAkmYdPhKIkghGhKoVVKiEJ1Ua6nUr3zB9WFlTO9lODeV9h0tgKGtKGu3UBeaRCQSMv9gZK-eGIpcqjsqK_rEf4htdDZUBzfOJ0VtCiFYUUBPiuJNuIf9xQGVDE7qZufK1irvGug8jvWSWzB4pGLP75PnPH7B9axnXrxssaIR90Y3Vr9ih_ptzcfNrwD_wiGHUTy698FHu2fXp51HbSEQ";
 
