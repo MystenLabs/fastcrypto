@@ -4,14 +4,11 @@
 use crate::ecies_v1;
 use crate::nodes::{Node, Nodes};
 use fastcrypto::groups::bls12381::G2Element;
-use fastcrypto::groups::ristretto255::RistrettoPoint;
-use fastcrypto::groups::{FiatShamirChallenge, GroupElement};
+use fastcrypto::groups::GroupElement;
 use rand::prelude::SliceRandom;
 use rand::thread_rng;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::num::NonZeroU16;
-use zeroize::Zeroize;
 
 //
 // Helper functions
@@ -99,31 +96,26 @@ const SUI_MAINNET_REDUCTIONS: [(&str, usize, u16, u16, u16, usize); 8] = [
     ),
 ];
 
-fn get_nodes<G>(n: u16) -> Vec<Node<G>>
-where
-    G: GroupElement + Serialize + DeserializeOwned,
-    G::ScalarType: FiatShamirChallenge + Zeroize,
-{
-    let sk = ecies_v1::PrivateKey::<G>::new(&mut thread_rng());
-    let pk = ecies_v1::PublicKey::<G>::from_private_key(&sk);
+/// The weights 1, 2, ..., 11, 11, 12, ..., 19, 10, 11, ... of n nodes.
+fn weights(n: u16) -> Vec<u16> {
     (0..n)
-        .map(|i| Node {
-            id: i,
-            pk: pk.clone(),
-            weight: if i > 10 { 10 + i % 10 } else { 1 + i },
-        })
+        .map(|i| if i > 10 { 10 + i % 10 } else { 1 + i })
         .collect()
 }
 
-/// Nodes with the given weights and ids 0, 1, ... The reduction doesn't depend on the keys.
+/// Nodes with ids 0, 1, ..., the given weights, and distinct keys (node i has (i + 1)·G).
 fn nodes_with_weights(weights: &[u16]) -> Vec<Node<G2Element>> {
+    let mut pk = G2Element::zero();
     weights
         .iter()
         .enumerate()
-        .map(|(i, weight)| Node {
-            id: i as u16,
-            pk: ecies_v1::PublicKey::from(G2Element::generator()),
-            weight: *weight,
+        .map(|(i, weight)| {
+            pk += G2Element::generator();
+            Node {
+                id: i as u16,
+                pk: ecies_v1::PublicKey::from(pk),
+                weight: *weight,
+            }
         })
         .collect()
 }
@@ -152,30 +144,30 @@ fn expected_divisor(weights: &[u16], allowed_delta: u16, lower_bound: u16) -> u1
     divisor
 }
 
-/// Checks the output of `Nodes::new_reduced(nodes, t, allowed_delta, lower_bound)` against the
-/// doc and returns the divisor.
-fn check_reduction<G: GroupElement + Serialize>(
-    nodes: &[Node<G>],
+/// Runs `Nodes::new_reduced` on nodes with these weights, checks the output against the doc and
+/// returns the divisor, the reduced nodes and the reduced threshold.
+fn reduce(
+    weights: &[u16],
     t: u16,
     allowed_delta: u16,
     lower_bound: u16,
-    (reduced, reduced_t): &(Nodes<G>, u16),
-) -> u16 {
-    let weights = nodes.iter().map(|n| n.weight).collect::<Vec<_>>();
-    let d = expected_divisor(&weights, allowed_delta, lower_bound);
+) -> (u16, Nodes<G2Element>, u16) {
+    let nodes = nodes_with_weights(weights);
+    let (reduced, reduced_t) =
+        Nodes::new_reduced(nodes.clone(), t, allowed_delta, lower_bound).unwrap();
+    let d = expected_divisor(weights, allowed_delta, lower_bound);
 
     // Same nodes and keys, every weight divided by d (rounding down), the threshold divided by d
     // (rounding up).
     let expected = nodes
-        .iter()
+        .into_iter()
         .map(|n| Node {
-            id: n.id,
-            pk: n.pk.clone(),
             weight: n.weight / d,
+            ..n
         })
-        .collect::<Vec<_>>();
-    assert_eq!(*reduced, Nodes::new(expected).unwrap());
-    assert_eq!(*reduced_t, t.div_ceil(d));
+        .collect();
+    assert_eq!(reduced, Nodes::new(expected).unwrap());
+    assert_eq!(reduced_t, t.div_ceil(d));
 
     // The loss is at most the allowed delta, and the total weight at least the lower bound.
     let total = weights.iter().map(|w| *w as u32).sum::<u32>();
@@ -186,7 +178,7 @@ fn check_reduction<G: GroupElement + Serialize>(
 
     // A set of nodes with weight below t stays below the reduced threshold. The nodes that keep
     // the most of their weight (smallest remainder first) are added while the weight stays below t.
-    let mut order = (0..nodes.len()).collect::<Vec<_>>();
+    let mut order = (0..weights.len()).collect::<Vec<_>>();
     order.sort_by_key(|i| weights[*i] % d);
     let (mut weight, mut reduced_weight) = (0u32, 0u32);
     for i in order {
@@ -196,15 +188,16 @@ fn check_reduction<G: GroupElement + Serialize>(
         weight += weights[i] as u32;
         reduced_weight += (weights[i] / d) as u32;
     }
-    assert!(reduced_weight < *reduced_t as u32);
-    d
+    assert!(reduced_weight < reduced_t as u32);
+    (d, reduced, reduced_t)
 }
 
-/// Checks that the share ids of the nodes, in node order, are 1, 2, ..., total weight, and that
-/// `share_id_to_node` maps each share id back to its node.
+/// Checks that the share ids of the nodes, in node order, are 1, 2, ..., total weight, that
+/// `share_id_to_node` maps each share id back to its node, and that ids out of range are rejected.
 fn check_share_ids<G: GroupElement + Serialize>(nodes: &Nodes<G>) {
     let mut next = 1u16;
-    for node in nodes.iter() {
+    for (id, node) in nodes.iter().enumerate() {
+        assert_eq!(nodes.node_id_to_node(id as u16).unwrap(), node);
         let share_ids = nodes.share_ids_of(node.id).unwrap();
         assert_eq!(share_ids.len(), node.weight as usize);
         for share_id in share_ids {
@@ -213,15 +206,19 @@ fn check_share_ids<G: GroupElement + Serialize>(nodes: &Nodes<G>) {
             next += 1;
         }
     }
-    assert_eq!(next - 1, nodes.total_weight());
-    assert_eq!(
-        nodes.node_ids_iter().collect::<Vec<_>>(),
-        (0..nodes.num_nodes() as u16).collect::<Vec<_>>()
-    );
-    assert!(nodes.share_ids_of(nodes.num_nodes() as u16).is_err());
-    assert!(nodes
-        .share_id_to_node(&NonZeroU16::new(nodes.total_weight() + 1).unwrap())
-        .is_err());
+    let total = nodes.total_weight();
+    assert_eq!(next - 1, total);
+    assert!(nodes.share_ids_iter().map(|i| i.get()).eq(1..=total));
+    assert!(nodes.node_ids_iter().eq(0..nodes.num_nodes() as u16));
+    for id in [nodes.num_nodes() as u16, u16::MAX] {
+        assert!(nodes.node_id_to_node(id).is_err());
+        assert!(nodes.share_ids_of(id).is_err());
+    }
+    for share_id in [total + 1, u16::MAX] {
+        assert!(nodes
+            .share_id_to_node(&NonZeroU16::new(share_id).unwrap())
+            .is_err());
+    }
 }
 
 //
@@ -231,41 +228,34 @@ fn check_share_ids<G: GroupElement + Serialize>(nodes: &Nodes<G>) {
 #[test]
 fn test_new_failures() {
     // empty
-    let nodes_vec = get_nodes::<G2Element>(0);
-    assert!(Nodes::new(nodes_vec).is_err());
+    assert!(Nodes::new(nodes_with_weights(&[])).is_err());
     // missing id
-    let mut nodes_vec = get_nodes::<G2Element>(20);
+    let mut nodes_vec = nodes_with_weights(&weights(20));
     nodes_vec.remove(7);
     assert!(Nodes::new(nodes_vec).is_err());
     // start id is not 0
-    let mut nodes_vec = get_nodes::<G2Element>(20);
+    let mut nodes_vec = nodes_with_weights(&weights(20));
     nodes_vec.remove(0);
     assert!(Nodes::new(nodes_vec).is_err());
     // duplicate id
-    let mut nodes_vec = get_nodes::<G2Element>(20);
+    let mut nodes_vec = nodes_with_weights(&weights(20));
     nodes_vec[19].id = 1;
     assert!(Nodes::new(nodes_vec).is_err());
-    // too many nodes
-    let nodes_vec = get_nodes::<G2Element>(20000);
-    assert!(Nodes::new(nodes_vec).is_err());
-    // too little
-    let nodes_vec: Vec<Node<G2Element>> = Vec::new();
-    assert!(Nodes::new(nodes_vec).is_err());
+    // too many nodes: at most 1000, here with a total weight that is allowed
+    assert!(Nodes::new(nodes_with_weights(&[1; 1000])).is_ok());
+    assert!(Nodes::new(nodes_with_weights(&[1; 1001])).is_err());
     // too large total weight
-    let mut nodes_vec = get_nodes::<G2Element>(20);
-    nodes_vec[19].weight = u16::MAX - 5;
-    assert!(Nodes::new(nodes_vec).is_err());
+    let mut too_heavy = weights(20);
+    too_heavy[19] = u16::MAX - 5;
+    assert!(Nodes::new(nodes_with_weights(&too_heavy)).is_err());
     // zero total weight
-    let mut nodes_vec = get_nodes::<G2Element>(2);
-    nodes_vec[0].weight = 0;
-    nodes_vec[1].weight = 0;
-    assert!(Nodes::new(nodes_vec).is_err());
+    assert!(Nodes::new(nodes_with_weights(&[0, 0])).is_err());
 }
 
 #[test]
 fn test_new_order() {
     // order should not matter
-    let mut nodes_vec = get_nodes::<G2Element>(100);
+    let mut nodes_vec = nodes_with_weights(&weights(100));
     nodes_vec.shuffle(&mut thread_rng());
     let nodes1 = Nodes::new(nodes_vec.clone()).unwrap();
     nodes_vec.shuffle(&mut thread_rng());
@@ -279,126 +269,24 @@ fn test_new_order() {
 //
 
 #[test]
-fn test_zero_weight() {
-    // The basic case
-    let nodes_vec = get_nodes::<G2Element>(10);
-    let nodes1 = Nodes::new(nodes_vec.clone()).unwrap();
-    assert_eq!(
-        nodes1
-            .share_id_to_node(&NonZeroU16::new(1).unwrap())
-            .unwrap()
-            .id,
-        0
-    );
-    assert_eq!(
-        nodes1
-            .share_id_to_node(&NonZeroU16::new(2).unwrap())
-            .unwrap()
-            .id,
-        1
-    );
-    assert_eq!(
-        nodes1.share_ids_of(0).unwrap(),
-        vec![NonZeroU16::new(1).unwrap()]
-    );
-
-    // first node's weight is 0
-    let mut nodes_vec = get_nodes::<G2Element>(10);
-    nodes_vec[0].weight = 0;
-    let nodes1 = Nodes::new(nodes_vec.clone()).unwrap();
-    assert_eq!(
-        nodes1
-            .share_id_to_node(&NonZeroU16::new(1).unwrap())
-            .unwrap()
-            .id,
-        1
-    );
-    assert_eq!(
-        nodes1
-            .share_id_to_node(&NonZeroU16::new(2).unwrap())
-            .unwrap()
-            .id,
-        1
-    );
-    assert_eq!(nodes1.share_ids_of(0).unwrap(), vec![]);
-
-    // last node's weight is 0
-    let mut nodes_vec = get_nodes::<G2Element>(10);
-    nodes_vec[9].weight = 0;
-    let nodes1 = Nodes::new(nodes_vec.clone()).unwrap();
-    assert_eq!(
-        nodes1
-            .share_id_to_node(&NonZeroU16::new(nodes1.total_weight()).unwrap())
-            .unwrap()
-            .id,
-        8
-    );
-    assert_eq!(nodes1.share_ids_of(9).unwrap(), vec![]);
-
-    // third node's weight is 0
-    let mut nodes_vec = get_nodes::<G2Element>(10);
-    nodes_vec[2].weight = 0;
-    let nodes1 = Nodes::new(nodes_vec.clone()).unwrap();
-    assert_eq!(
-        nodes1
-            .share_id_to_node(&NonZeroU16::new(4).unwrap())
-            .unwrap()
-            .id,
-        3
-    );
-    assert_eq!(nodes1.share_ids_of(2).unwrap(), vec![]);
-}
-
-#[test]
-fn test_interfaces() {
-    let nodes_vec = get_nodes::<G2Element>(100);
-    let nodes = Nodes::new(nodes_vec.clone()).unwrap();
+fn test_share_ids() {
+    let nodes = Nodes::new(nodes_with_weights(&weights(100))).unwrap();
     assert_eq!(nodes.total_weight(), 1361);
     assert_eq!(nodes.num_nodes(), 100);
-    assert!(nodes
-        .share_ids_iter()
-        .zip(1u16..=5050)
-        .all(|(a, b)| a.get() == b));
-
-    assert_eq!(
-        nodes
-            .share_id_to_node(&NonZeroU16::new(1).unwrap())
-            .unwrap(),
-        &nodes_vec[0]
-    );
-    assert_eq!(
-        nodes
-            .share_id_to_node(&NonZeroU16::new(3).unwrap())
-            .unwrap(),
-        &nodes_vec[1]
-    );
-    assert_eq!(
-        nodes
-            .share_id_to_node(&NonZeroU16::new(4).unwrap())
-            .unwrap(),
-        &nodes_vec[2]
-    );
-    assert_eq!(
-        nodes
-            .share_id_to_node(&NonZeroU16::new(1361).unwrap())
-            .unwrap(),
-        &nodes_vec[99]
-    );
-    assert!(nodes
-        .share_id_to_node(&NonZeroU16::new(1362).unwrap())
-        .is_err());
-    assert!(nodes
-        .share_id_to_node(&NonZeroU16::new(15051).unwrap())
-        .is_err());
-
-    assert_eq!(nodes.node_id_to_node(1).unwrap(), &nodes_vec[1]);
-    assert!(nodes.node_id_to_node(100).is_err());
-
     assert_eq!(
         nodes.share_ids_of(1).unwrap(),
-        vec![NonZeroU16::new(2).unwrap(), NonZeroU16::new(3).unwrap()]
+        [2, 3].map(|i| NonZeroU16::new(i).unwrap())
     );
-    assert!(nodes.share_ids_of(123).is_err());
+    check_share_ids(&nodes);
+
+    // A node with weight 0 has no share ids: the first, the last or one in the middle.
+    for zero in [0, 9, 2] {
+        let mut with_zero = weights(10);
+        with_zero[zero] = 0;
+        let nodes = Nodes::new(nodes_with_weights(&with_zero)).unwrap();
+        assert!(nodes.share_ids_of(zero as u16).unwrap().is_empty());
+        check_share_ids(&nodes);
+    }
 }
 
 //
@@ -408,29 +296,28 @@ fn test_interfaces() {
 #[test]
 fn test_new_reduced() {
     for number_of_nodes in [10, 50, 100, 150, 200, 250, 300, 350, 400] {
-        let node_vec = get_nodes::<RistrettoPoint>(number_of_nodes);
-        let nodes = Nodes::new(node_vec.clone()).unwrap();
-        let total = nodes.total_weight();
+        let weights = weights(number_of_nodes);
+        let total = weights.iter().sum::<u16>();
         let t = total / 3;
 
         // No divisor loses at most 1, so the nodes are unchanged.
-        let output = Nodes::new_reduced(node_vec.clone(), t, 1, 1).unwrap();
-        assert_eq!(output, (nodes.clone(), t));
-        check_reduction(&node_vec, t, 1, 1, &output);
+        let (d, unchanged, unchanged_t) = reduce(&weights, t, 1, 1);
+        assert_eq!(d, 1);
+        assert_eq!(unchanged, Nodes::new(nodes_with_weights(&weights)).unwrap());
+        assert_eq!(unchanged_t, t);
 
         // A 10% delta reduces the weights.
-        let reduced = Nodes::new_reduced(node_vec.clone(), t, total / 10, 1).unwrap();
-        assert!(check_reduction(&node_vec, t, total / 10, 1, &reduced) > 1);
-        assert!(reduced.0.total_weight() < total);
+        let (d, reduced, _) = reduce(&weights, t, total / 10, 1);
+        assert!(d > 1);
+        assert!(reduced.total_weight() < total);
 
         // A lower bound of a third limits the reduction (strictly, with 100 nodes).
-        let bounded = Nodes::new_reduced(node_vec.clone(), t, total / 10, total / 3).unwrap();
-        check_reduction(&node_vec, t, total / 10, total / 3, &bounded);
-        assert!(bounded.0.total_weight() >= reduced.0.total_weight());
+        let (_, bounded, _) = reduce(&weights, t, total / 10, total / 3);
+        assert!(bounded.total_weight() >= reduced.total_weight());
         if number_of_nodes == 100 {
-            assert!(bounded.0.total_weight() > reduced.0.total_weight());
+            assert!(bounded.total_weight() > reduced.total_weight());
         }
-        assert!(bounded.0.total_weight() < total);
+        assert!(bounded.total_weight() < total);
     }
 }
 
@@ -438,38 +325,28 @@ fn test_new_reduced() {
 fn test_new_reduced_edge_cases() {
     // Invalid nodes are rejected, as by `Nodes::new`: zero total weight, a total weight above
     // u16::MAX, no nodes.
-    assert!(Nodes::new_reduced(nodes_with_weights(&[0, 0, 0]), 1, 10, 1).is_err());
-    assert!(Nodes::new_reduced(nodes_with_weights(&[u16::MAX, 1]), 1, 10, 1).is_err());
-    assert!(Nodes::new_reduced(nodes_with_weights(&[]), 1, 10, 1).is_err());
+    for weights in [&[0, 0, 0][..], &[u16::MAX, 1], &[]] {
+        assert!(Nodes::new_reduced(nodes_with_weights(weights), 1, 10, 1).is_err());
+    }
 
-    // One node: the largest divisor that keeps the weight at least the lower bound and loses at
-    // most the delta.
-    let nodes = nodes_with_weights(&[100]);
-    let output = Nodes::new_reduced(nodes.clone(), 34, 0, 1).unwrap();
-    assert_eq!(check_reduction(&nodes, 34, 0, 1, &output), 25);
-    assert_eq!(output.0.total_weight(), 4);
-    assert_eq!(output.1, 2);
-
-    // Weights divisible by 40 and a delta of 0: the largest divisor.
-    let nodes = nodes_with_weights(&[400, 800, 0, 1200]);
-    let output = Nodes::new_reduced(nodes.clone(), 801, 0, 1).unwrap();
-    assert_eq!(check_reduction(&nodes, 801, 0, 1, &output), MAX_DIVISOR);
-    assert_eq!(output.1, 21);
-
-    // A lower bound equal to the total weight, or a delta of 0 with odd weights, keeps the nodes.
-    let nodes = nodes_with_weights(&[400, 800, 1200]);
-    let output = Nodes::new_reduced(nodes.clone(), 801, 2400, 2400).unwrap();
-    assert_eq!(check_reduction(&nodes, 801, 2400, 2400, &output), 1);
-    let nodes = nodes_with_weights(&[3, 5, 7]);
-    let output = Nodes::new_reduced(nodes.clone(), 5, 0, 1).unwrap();
-    assert_eq!(check_reduction(&nodes, 5, 0, 1, &output), 1);
-
-    // The loss isn't monotone in d, so a divisor can qualify after a smaller one didn't: with
-    // weights 4 and 8, d = 3 loses 3 and d = 4 loses 0.
-    let nodes = nodes_with_weights(&[4, 8]);
-    let output = Nodes::new_reduced(nodes.clone(), 6, 0, 1).unwrap();
-    assert_eq!(check_reduction(&nodes, 6, 0, 1, &output), 4);
-    assert_eq!(output.1, 2);
+    // (weights, t, allowed delta, lower bound) and the divisor and reduced threshold.
+    for (weights, t, allowed_delta, lower_bound, d, reduced_t) in [
+        // One node: the largest divisor that keeps the weight at least the lower bound and loses
+        // at most the delta.
+        (&[100][..], 34, 0, 1, 25, 2),
+        // Weights divisible by 40 and a delta of 0: the largest divisor.
+        (&[400, 800, 0, 1200], 801, 0, 1, MAX_DIVISOR, 21),
+        // A lower bound equal to the total weight keeps the nodes.
+        (&[400, 800, 1200], 801, 2400, 2400, 1, 801),
+        // A delta of 0 with weights that have no common divisor keeps the nodes.
+        (&[3, 5, 7], 5, 0, 1, 1, 5),
+        // The loss isn't monotone in d, so a divisor can qualify after a smaller one didn't: with
+        // weights 4 and 8, d = 3 loses 3 and d = 4 loses 0.
+        (&[4, 8], 6, 0, 1, 4, 2),
+    ] {
+        let (divisor, _, threshold) = reduce(weights, t, allowed_delta, lower_bound);
+        assert_eq!((divisor, threshold), (d, reduced_t));
+    }
 }
 
 #[test]
@@ -481,31 +358,17 @@ fn test_new_reduced_sui_mainnet() {
         assert_eq!(weights.len(), number_of_validators);
         assert_eq!(weights.iter().sum::<u16>(), SUI_TOTAL_VOTING_POWER);
 
-        let nodes = nodes_with_weights(&weights);
-        let output = Nodes::new_reduced(
-            nodes.clone(),
+        let (d, reduced, reduced_t) = reduce(
+            &weights,
             SUI_VALIDITY_THRESHOLD,
             SUI_ALLOWED_DELTA,
             SUI_LOWER_BOUND,
-        )
-        .unwrap();
-        assert_eq!(
-            check_reduction(
-                &nodes,
-                SUI_VALIDITY_THRESHOLD,
-                SUI_ALLOWED_DELTA,
-                SUI_LOWER_BOUND,
-                &output
-            ),
-            divisor
         );
-        let (reduced, reduced_t) = output;
+        assert_eq!(d, divisor);
         assert_eq!(reduced.total_weight(), total_weight);
         assert_eq!(reduced_t, t);
-        assert_eq!(
-            reduced.iter().filter(|n| n.weight == 0).count(),
-            zero_weights
-        );
+        let zeros = reduced.iter().filter(|n| n.weight == 0).count();
+        assert_eq!(zeros, zero_weights);
         check_share_ids(&reduced);
 
         // Sui's DKG accepts the threshold: 2 <= t <= total weight / 2.
@@ -515,7 +378,7 @@ fn test_new_reduced_sui_mainnet() {
 
 #[test]
 fn test_knapsack_reduce() {
-    let node_vec = get_nodes::<RistrettoPoint>(100);
+    let node_vec = nodes_with_weights(&weights(100));
     let nodes = Nodes::new(node_vec.clone()).unwrap();
     let w = nodes.total_weight();
     let t = w / 3;
@@ -548,8 +411,8 @@ fn test_knapsack_reduce() {
     assert!(id_t <= t && id_f <= f);
 
     // Invalid parameters are rejected: f >= t, and t + f + delta > W.
-    assert!(Nodes::<RistrettoPoint>::knapsack_reduce(node_vec.clone(), t, t, delta, 1).is_err());
-    assert!(Nodes::<RistrettoPoint>::knapsack_reduce(node_vec.clone(), t, f, w, 1).is_err());
+    assert!(Nodes::knapsack_reduce(node_vec.clone(), t, t, delta, 1).is_err());
+    assert!(Nodes::knapsack_reduce(node_vec.clone(), t, f, w, 1).is_err());
     // t + 2f > W while t + f + delta <= W: rejected by the t + 2f check alone.
-    assert!(Nodes::<RistrettoPoint>::knapsack_reduce(node_vec, w / 2, w / 3, delta, 1).is_err());
+    assert!(Nodes::knapsack_reduce(node_vec, w / 2, w / 3, delta, 1).is_err());
 }

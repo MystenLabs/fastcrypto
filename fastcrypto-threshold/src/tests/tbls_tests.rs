@@ -4,7 +4,7 @@
 use crate::dl_verification::verify_poly_evals;
 use crate::ecies_v1::PublicKey;
 use crate::nodes::{Node, Nodes};
-use crate::polynomial::{Poly, PublicPoly};
+use crate::polynomial::{Eval, Poly, PublicPoly};
 use crate::tbls::{PartialSignature, Share};
 use crate::types::ShareIndex;
 use crate::{tbls::ThresholdBls, types::ThresholdBls12381MinSig};
@@ -157,97 +157,72 @@ fn sui_aggregate(
 #[test]
 fn test_tbls_e2e() {
     let t = 3;
-    let mut rng = thread_rng();
-    let (private_poly, public_poly) = polynomials(t, &mut rng);
-
-    let share1 = private_poly.eval(share_index(1));
-    let share2 = private_poly.eval(share_index(10));
-    let share3 = private_poly.eval(share_index(100));
-    let share4 = private_poly.eval(share_index(1000));
-
+    let (private_poly, public_poly) = polynomials(t, &mut thread_rng());
     let msg = b"test";
-    let sig1 = S::partial_sign(&share1, msg);
-    let sig2 = S::partial_sign(&share2, msg);
-    let sig3 = S::partial_sign(&share3, msg);
-    let sig4 = S::partial_sign(&share4, msg);
+    let [sig1, sig2, sig3, sig4] =
+        [1, 10, 100, 1000].map(|i| S::partial_sign(&private_poly.eval(share_index(i)), msg));
+    let aggregate = |sigs: &[&PartialSignature<G1Element>]| S::aggregate(t, sigs.iter().copied());
 
-    assert!(S::partial_verify(&public_poly, msg, &sig1).is_ok());
-    assert!(S::partial_verify(&public_poly, msg, &sig2).is_ok());
-    assert!(S::partial_verify(&public_poly, msg, &sig3).is_ok());
-    assert!(S::partial_verify(&public_poly, msg, &sig4).is_ok());
-
+    for sig in [&sig1, &sig2, &sig3, &sig4] {
+        assert!(S::partial_verify(&public_poly, msg, sig).is_ok());
+    }
     // Verify should fail with an invalid signature.
     assert!(S::partial_verify(&public_poly, b"other message", &sig1).is_err());
-    // Aggregate should fail if we don't have enough signatures.
+    // Aggregate should fail if we don't have enough signatures, even if duplicated.
     assert_eq!(
-        S::aggregate(t, [sig1.clone(), sig2.clone()].iter()).unwrap_err(),
-        FastCryptoError::NotEnoughInputs
+        aggregate(&[&sig1, &sig2]),
+        Err(FastCryptoError::NotEnoughInputs)
     );
-    // Even if duplicated
     assert_eq!(
-        S::aggregate(t, [sig1.clone(), sig2.clone(), sig1.clone()].iter()).unwrap_err(),
-        FastCryptoError::NotEnoughInputs
+        aggregate(&[&sig1, &sig2, &sig1]),
+        Err(FastCryptoError::NotEnoughInputs)
     );
 
     // Signatures should be the same no matter if calculated with the private key or from a
     // threshold of partial signatures.
-    let full_sig = S::aggregate(t, [sig1.clone(), sig2.clone(), sig3.clone()].iter()).unwrap();
+    let full_sig = aggregate(&[&sig1, &sig2, &sig3]).unwrap();
     assert!(S::verify(&public_poly.c0(), msg, &full_sig).is_ok());
-    assert_eq!(
-        full_sig,
-        S::partial_sign(
-            &Share {
-                index: share_index(1234),
-                value: private_poly.c0()
-            },
-            msg
-        )
-        .value
-    );
-    assert_eq!(full_sig, full_signature(&private_poly, msg));
+    let c0_share = Share {
+        index: share_index(1234),
+        value: private_poly.c0(),
+    };
+    assert_eq!(full_sig, S::partial_sign(&c0_share, msg).value);
     // duplicates shouldn't matter
-    let another_sig = S::aggregate(
-        t,
-        [
-            sig1.clone(),
-            sig2.clone(),
-            sig3.clone(),
-            sig2.clone(),
-            sig2.clone(),
-        ]
-        .iter(),
-    )
-    .unwrap();
-    assert_eq!(full_sig, another_sig);
-
+    assert_eq!(
+        aggregate(&[&sig1, &sig2, &sig3, &sig2, &sig2]),
+        Ok(full_sig)
+    );
     // which subset of partial signatures we use, and in which order, shouldn't matter
-    let another_sig = S::aggregate(t, [sig4.clone(), sig2.clone(), sig3.clone()].iter()).unwrap();
-    assert_eq!(full_sig, another_sig);
-    for permutation in [sig1.clone(), sig2.clone(), sig3.clone()]
-        .into_iter()
-        .permutations(3)
-    {
-        assert_eq!(S::aggregate(t, permutation.iter()).unwrap(), full_sig);
+    assert_eq!(aggregate(&[&sig4, &sig2, &sig3]), Ok(full_sig));
+    for permutation in [&sig1, &sig2, &sig3].into_iter().permutations(3) {
+        assert_eq!(aggregate(&permutation), Ok(full_sig));
     }
 
     // if one of the partial sigs is invalid, the aggregated sig should be different and invalid
     let mut invalid_sig3 = sig3.clone();
     invalid_sig3.value = G1Element::generator();
-    let another_sig =
-        S::aggregate(t, [invalid_sig3.clone(), sig2.clone(), sig1.clone()].iter()).unwrap();
+    let another_sig = aggregate(&[&invalid_sig3, &sig2, &sig1]).unwrap();
     assert_ne!(full_sig, another_sig);
     assert!(S::verify(&public_poly.c0(), msg, &another_sig).is_err());
-
     // Only the first t unique partial signatures are used, so an invalid one after them doesn't
     // matter.
-    let another_sig = S::aggregate(
-        t,
-        [sig1.clone(), sig2.clone(), sig4, invalid_sig3.clone()].iter(),
-    )
-    .unwrap();
-    assert_eq!(full_sig, another_sig);
-    let another_sig = S::aggregate(t, [sig1, sig2, invalid_sig3, sig3].iter()).unwrap();
-    assert_ne!(full_sig, another_sig);
+    assert_eq!(
+        aggregate(&[&sig1, &sig2, &sig4, &invalid_sig3]),
+        Ok(full_sig)
+    );
+    assert_ne!(
+        aggregate(&[&sig1, &sig2, &invalid_sig3, &sig3]),
+        Ok(full_sig)
+    );
+
+    // Other messages, keys and signatures are rejected.
+    assert_eq!(
+        S::verify(&public_poly.c0(), b"other message", &full_sig),
+        Err(FastCryptoError::InvalidSignature)
+    );
+    assert!(S::verify(public_poly.coefficient(1), msg, &full_sig).is_err());
+    assert!(S::verify(&public_poly.c0(), msg, &G1Element::zero()).is_err());
+    assert!(S::verify(&public_poly.c0(), msg, &G1Element::generator()).is_err());
 }
 
 #[test]
@@ -264,109 +239,78 @@ fn test_aggregate_large_indices() {
     }
 }
 
-#[test]
-fn test_verify() {
-    let t = 3;
-    let (private_poly, public_poly) = polynomials(t, &mut thread_rng());
-    let msg = sui_round_message(0);
-    let sig = full_signature(&private_poly, &msg);
-    assert!(S::verify(&public_poly.c0(), &msg, &sig).is_ok());
-    assert_eq!(
-        S::verify(&public_poly.c0(), &sui_round_message(1), &sig),
-        Err(FastCryptoError::InvalidSignature)
-    );
-    assert!(S::verify(public_poly.coefficient(1), &msg, &sig).is_err());
-    assert!(S::verify(&public_poly.c0(), &msg, &G1Element::zero()).is_err());
-    assert!(S::verify(&public_poly.c0(), &msg, &G1Element::generator()).is_err());
-}
-
 //
 // Batch verification tests
 //
 
 #[test]
 fn test_partial_verify_batch() {
-    let t = 3;
-    let mut rng = thread_rng();
-    let (private_poly, public_poly) = polynomials(t, &mut rng);
-
-    let share1 = private_poly.eval(share_index(1));
-    let share2 = private_poly.eval(share_index(10));
-    let share3 = private_poly.eval(share_index(100));
-    let shares = [share1, share2, share3];
-
+    let (private_poly, public_poly) = polynomials(3, &mut thread_rng());
     let msg = b"test";
+    let shares = [1, 10, 100].map(|i| private_poly.eval(share_index(i)));
+    let honest = S::partial_sign_batch(shares.iter(), msg);
+    let verify = |sigs: &[PartialSignature<G1Element>], msg: &[u8]| {
+        S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut thread_rng())
+    };
+    let changed = |change: &dyn Fn(&mut [PartialSignature<G1Element>])| {
+        let mut sigs = honest.clone();
+        change(&mut sigs);
+        sigs
+    };
+
     // no sigs should pass
-    assert!(S::partial_verify_batch(
-        &public_poly,
-        msg,
-        Vec::<PartialSignature<G1Element>>::new().iter(),
-        &mut rng
-    )
-    .is_ok());
+    assert!(verify(&[], msg).is_ok());
     // standard sigs should pass
-    let sigs = S::partial_sign_batch(shares.iter(), msg);
-    assert!(S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut rng).is_ok());
-    // even if repeated
-    let mut sigs = S::partial_sign_batch(shares.iter(), msg);
-    sigs[0] = sigs[2].clone();
-    assert!(S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut rng).is_ok());
-    // different msg should fail
-    assert!(
-        S::partial_verify_batch(&public_poly, b"other message", sigs.iter(), &mut rng).is_err()
-    );
+    assert!(verify(&honest, msg).is_ok());
+    // even if repeated, but not with a different msg
+    let repeated = changed(&|s| s[0] = s[2].clone());
+    assert!(verify(&repeated, msg).is_ok());
+    assert!(verify(&repeated, b"other message").is_err());
     // invalid signatures according to the polynomial should fail
-    let mut sigs = S::partial_sign_batch(shares.iter(), msg);
-    (sigs[0].index, sigs[1].index) = (sigs[1].index, sigs[0].index);
-    assert!(S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut rng).is_err());
-    // identity as the signature should fail
-    let mut sigs = S::partial_sign_batch(shares.iter(), msg);
-    sigs[1].value = G1Element::zero();
-    assert!(S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut rng).is_err());
-    // generator as the signature should fail
-    let mut sigs = S::partial_sign_batch(shares.iter(), msg);
-    sigs[1].value = G1Element::generator();
-    assert!(S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut rng).is_err());
+    let swapped = changed(&|s| (s[0].index, s[1].index) = (s[1].index, s[0].index));
+    assert!(verify(&swapped, msg).is_err());
+    // identity or generator as the signature should fail
+    assert!(verify(&changed(&|s| s[1].value = G1Element::zero()), msg).is_err());
+    assert!(verify(&changed(&|s| s[1].value = G1Element::generator()), msg).is_err());
     // even if the sum of sigs is ok, should fail since not consistent with the polynomial
-    let mut sigs = S::partial_sign_batch(shares.iter(), msg);
-    sigs[0].value -= G1Element::generator();
-    sigs[1].value += G1Element::generator();
-    assert!(S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut rng).is_err());
+    let cancelling = changed(&|s| {
+        s[0].value -= G1Element::generator();
+        s[1].value += G1Element::generator();
+    });
+    assert!(verify(&cancelling, msg).is_err());
     // all invalid should fail
-    let sigs = S::partial_sign_batch(shares.iter(), b"other message");
-    assert!(S::partial_verify_batch(&public_poly, msg, sigs.iter(), &mut rng).is_err());
+    let other_message = S::partial_sign_batch(shares.iter(), b"other message");
+    assert!(verify(&other_message, msg).is_err());
 }
 
 #[test]
 fn test_verify_poly_evals() {
-    let t = 3;
-    let mut rng = thread_rng();
-    let (private_poly, public_poly) = polynomials(t, &mut rng);
+    let (private_poly, public_poly) = polynomials(3, &mut thread_rng());
     let evals = |indices: [u16; 3]| indices.map(|i| private_poly.eval(share_index(i)));
+    let verify = |evals: &[Eval<Scalar>]| verify_poly_evals(evals, &public_poly, &mut thread_rng());
+    let changed = |change: &dyn Fn(&mut [Eval<Scalar>])| {
+        let mut changed = evals([1, 10, 100]);
+        change(&mut changed);
+        changed
+    };
 
     // no evals should pass
-    assert!(verify_poly_evals(&[], &public_poly, &mut rng).is_ok());
-    // standard evals should pass
-    assert!(verify_poly_evals(&evals([1, 10, 100]), &public_poly, &mut rng).is_ok());
-    // even if repeated
-    assert!(verify_poly_evals(&evals([1, 10, 10]), &public_poly, &mut rng).is_ok());
+    assert!(verify(&[]).is_ok());
+    // standard evals should pass, even if repeated
+    assert!(verify(&evals([1, 10, 100])).is_ok());
+    assert!(verify(&evals([1, 10, 10])).is_ok());
     // invalid evals according to the polynomial should fail
-    let mut shares = evals([1, 10, 100]);
-    (shares[0].index, shares[1].index) = (shares[1].index, shares[0].index);
-    assert!(verify_poly_evals(&shares, &public_poly, &mut rng).is_err());
-    // identity as the eval should fail
-    let mut shares = evals([1, 10, 100]);
-    shares[0].value = Scalar::zero();
-    assert!(verify_poly_evals(&shares, &public_poly, &mut rng).is_err());
-    // generator as the eval should fail
-    let mut shares = evals([1, 10, 100]);
-    shares[0].value = Scalar::generator();
-    assert!(verify_poly_evals(&shares, &public_poly, &mut rng).is_err());
+    let swapped = changed(&|e| (e[0].index, e[1].index) = (e[1].index, e[0].index));
+    assert!(verify(&swapped).is_err());
+    // identity or generator as the eval should fail
+    assert!(verify(&changed(&|e| e[0].value = Scalar::zero())).is_err());
+    assert!(verify(&changed(&|e| e[0].value = Scalar::generator())).is_err());
     // even if the sum of evals is ok, should fail since not consistent with the polynomial
-    let mut shares = evals([1, 10, 100]);
-    shares[0].value += Scalar::generator();
-    shares[1].value -= Scalar::generator();
-    assert!(verify_poly_evals(&shares, &public_poly, &mut rng).is_err());
+    let cancelling = changed(&|e| {
+        e[0].value += Scalar::generator();
+        e[1].value -= Scalar::generator();
+    });
+    assert!(verify(&cancelling).is_err());
 }
 
 //
@@ -481,10 +425,6 @@ fn test_sui_aggregate() {
         sui_aggregate(&public_poly, t, &msg, &mut peers),
         (None, BTreeSet::new())
     );
-
-    // A full signature from a peer is checked with `verify` only.
-    assert!(S::verify(&public_poly.c0(), &msg, &full_sig).is_ok());
-    assert!(S::verify(&public_poly.c0(), &sui_round_message(1), &full_sig).is_err());
 }
 
 //
