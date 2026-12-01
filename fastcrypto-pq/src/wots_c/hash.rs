@@ -85,8 +85,10 @@ impl SeedHasher {
         truncate(&hasher.finalize())
     }
 
-    /// `Trunc_n(SHA-512(PK.seed ‖ 0^(128-n) ‖ ADRSc ‖ parts))`. This is T_l over the chain ends and
-    /// H over two tree nodes, and here also the message hash.
+    /// `Trunc_n(SHA-512(PK.seed ‖ 0^(128-n) ‖ ADRSc ‖ parts))`. This is T_l over the chain ends
+    /// and, here, the message hash. The tests also use it as H of FIPS 205 over two n-byte tree
+    /// nodes. A tree with 2n-byte nodes, like the one over a batch, needs its own hash: this one
+    /// cuts the output to n bytes.
     pub(crate) fn th512(&self, adrs: &Adrs, parts: &[&[u8]]) -> [u8; N] {
         let mut hasher = self.sha512.clone();
         hasher.update(adrs.0);

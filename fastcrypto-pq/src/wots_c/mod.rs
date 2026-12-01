@@ -167,6 +167,8 @@ fn chain(
     from: u32,
     to: u32,
 ) -> [u8; N] {
+    // Steps stay on the chain. A digit above w - 1 would make the range empty and hand `x` back.
+    debug_assert!(from <= to && to < W);
     let adrs = at.adrs(AdrsType::WotsHash).with_chain(i as u32);
     // The values below the one a signature reveals stay secret, so none is left behind.
     let mut x = Zeroizing::new(*x);

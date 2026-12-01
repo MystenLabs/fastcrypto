@@ -4,11 +4,14 @@
 //! Tests for WOTS+C. The chains are the WOTS+ of FIPS 205, so NIST's vectors for
 //! SLH-DSA-SHA2-192f check them: key generation must rebuild NIST's public keys, and the WOTS+
 //! signatures inside NIST's signatures must sit on the same chains. Nothing published covers the
-//! target sum, so those tests check properties, and one pinned case guards the bytes against
-//! regressions. The pinned case is this code's own output and says nothing about correctness.
+//! target sum, so those tests check properties, one redoes the randomizer and the message hash on
+//! plain HMAC and SHA-512, and one pinned case guards the bytes against regressions. The pinned
+//! case is this code's own output and says nothing about correctness.
 
 use std::fmt::Debug;
 
+use digest::Digest as _;
+use hmac::{Hmac, Mac};
 use once_cell::sync::Lazy;
 use proptest::prelude::*;
 use rand::rngs::StdRng;
@@ -352,8 +355,18 @@ fn generate_draws_both_seeds_from_the_rng() {
 fn sign_then_verify_round_trips() {
     let public_seed = public_seed(7);
     let secret_seed = secret_seed(1);
-    for index in [0, 1, 4095] {
-        let key = WotsCKeyAddress { start: 1000, index };
+    // Keys of one batch, then the ends of the address range.
+    let keys = [
+        (1000, 0),
+        (1000, 1),
+        (1000, 4095),
+        (0, 0),
+        (0, u32::MAX),
+        (u64::MAX, 0),
+        (u64::MAX, u32::MAX),
+    ];
+    for (start, index) in keys {
+        let key = WotsCKeyAddress { start, index };
         let public_key = secret_seed.public_key(&public_seed, key);
         for msg in [&b""[..], b"Hello, world!"] {
             let digest = digest(msg);
@@ -415,6 +428,127 @@ fn verify_rejects_wrong_digest_key_seed_and_public_key() {
         other_public_key.verify(&public_seed, KEY, &digest, &signature),
         invalid
     );
+}
+
+/// The two ways a signature fails, seen apart. A randomizer whose digits miss the target is an
+/// error before any chain is walked. A changed chain value passes that check and ends on some
+/// other public key, which only the comparison in `verify` catches.
+#[test]
+fn recover_public_key_tells_a_missed_target_from_another_key() {
+    let recover = |bit: usize| {
+        let mut bytes = VALID.signature.as_ref().to_vec();
+        bytes[bit / 8] ^= 1 << (bit % 8);
+        let changed = WotsCSignature::from_bytes(&bytes).unwrap();
+        changed.recover_public_key(&VALID.public_seed, KEY, &VALID.digest)
+    };
+
+    // Chain values do not enter the message hash, so the digits and their sum stay.
+    for bit in [8 * N, 8 * SIG_LENGTH - 1] {
+        assert_ne!(recover(bit).unwrap(), VALID.public_key);
+    }
+
+    // A changed randomizer moves every digit. About one in 132 hits the target again, and that
+    // one opens the chains at other steps.
+    let mut missed = 0;
+    for bit in 0..8 * N {
+        match recover(bit) {
+            Err(error) => {
+                assert_eq!(error, FastCryptoError::InvalidSignature);
+                missed += 1;
+            }
+            Ok(public_key) => assert_ne!(public_key, VALID.public_key),
+        }
+    }
+    assert!(missed >= 8 * N - 8, "missed the target {missed} times");
+}
+
+/// SK.seed alone decides the chains and SK.prf alone picks the randomizer: another SK.prf gives
+/// the same public key and another signature, and the public key accepts both.
+///
+/// Two signatures under one key are what a signer must never release. Here they only show which
+/// seed does what.
+#[test]
+fn another_sk_prf_keeps_the_public_key_and_changes_the_signature() {
+    let public_seed = public_seed(7);
+    let digest = digest(b"Hello, world!");
+    let first = WotsCSecretSeed::from_seeds([1; N], [2; N]);
+    let second = WotsCSecretSeed::from_seeds([1; N], [3; N]);
+    let public_key = first.public_key(&public_seed, KEY);
+    assert_eq!(second.public_key(&public_seed, KEY), public_key);
+
+    let signatures = [first, second].map(|seed| seed.sign(&public_seed, KEY, &digest));
+    assert_ne!(signatures[0], signatures[1]);
+    for signature in &signatures {
+        assert!(public_key
+            .verify(&public_seed, KEY, &digest, signature)
+            .is_ok());
+    }
+}
+
+/// The randomizer and the message hash once more, written out on plain HMAC and SHA-512 with none
+/// of this module's hash code. It is the same rule read a second time by the same author, so it
+/// catches a slip in the address layout, the cached hash states or the digit order, and not a
+/// wrong rule.
+#[test]
+fn signature_matches_plain_hmac_and_sha512() {
+    let (pk_seed, sk_seed, sk_prf) = ([7u8; N], [1u8; N], [2u8; N]);
+    let digest = digest(b"Hello, world!");
+    let signature = WotsCSecretSeed::from_seeds(sk_seed, sk_prf).sign(
+        &WotsCPublicSeed::from_bytes(&pk_seed).unwrap(),
+        KEY,
+        &digest,
+    );
+
+    // ADRSc of the key: layer 0, the batch start as the tree, the type, the key index, chain 0,
+    // and the hash address.
+    let adrs = |adrs_type: u8, hash: u32| {
+        let mut adrs = [0u8; 22];
+        adrs[1..9].copy_from_slice(&KEY.start.to_be_bytes());
+        adrs[9] = adrs_type;
+        adrs[10..14].copy_from_slice(&KEY.index.to_be_bytes());
+        adrs[18..22].copy_from_slice(&hash.to_be_bytes());
+        adrs
+    };
+    // R_i = Trunc_n(HMAC-SHA-512(SK.prf, PK.seed ‖ ADRSc ‖ digest)), with type 7 and i as the
+    // hash address.
+    let randomizer = |counter: u32| -> [u8; N] {
+        let mac = Hmac::<sha2::Sha512>::new_from_slice(&sk_prf)
+            .unwrap()
+            .chain_update(pk_seed)
+            .chain_update(adrs(7, counter))
+            .chain_update(digest.digest);
+        mac.finalize().into_bytes()[..N].try_into().unwrap()
+    };
+    // The digits are the hex digits of Trunc_n(SHA-512(PK.seed ‖ 0^104 ‖ ADRSc ‖ R ‖ digest)),
+    // with type 8.
+    let digits = |randomizer: &[u8; N]| -> Vec<u8> {
+        let hash = sha2::Sha512::new()
+            .chain_update(pk_seed)
+            .chain_update([0u8; 104])
+            .chain_update(adrs(8, 0))
+            .chain_update(randomizer)
+            .chain_update(digest.digest)
+            .finalize();
+        Hex::encode(&hash[..N])
+            .chars()
+            .map(|digit| digit.to_digit(16).unwrap() as u8)
+            .collect()
+    };
+
+    // The signer takes the first randomizer whose digits hit the target.
+    let hits_target = |digits: &[u8]| {
+        digits.iter().map(|&digit| u32::from(digit)).sum::<u32>() == WOTS_C_TARGET_SUM
+    };
+    let (randomizer, digits) = (0..)
+        .map(randomizer)
+        .map(|randomizer| (randomizer, digits(&randomizer)))
+        .find(|(_, digits)| hits_target(digits))
+        .unwrap();
+    // NIST's vectors check the chains, so they can open the digits here.
+    let digits: [u8; 2 * N] = digits.try_into().unwrap();
+    let values = wots_sign(&SeedHasher::new(&pk_seed), &sk_seed, KEY.into(), &digits);
+    let expected = [&randomizer[..], values.as_flattened()].concat();
+    assert_eq!(Hex::encode(signature.as_ref()), Hex::encode(expected));
 }
 
 /// The digits of a signed digest add up to the target, and finding such a digest takes about as
