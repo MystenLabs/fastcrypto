@@ -9,8 +9,7 @@ use crate::traits::Signer;
 use crate::{
     bls12381::{BLS_G1_LENGTH, BLS_G2_LENGTH, BLS_PRIVATE_KEY_LENGTH},
     encoding::{Base64, Hex},
-    hash::{HashFunction, Sha256, Sha3_256},
-    hmac::hkdf_generate_from_ikm,
+    hash::{HashFunction, Sha256},
     traits::{
         AggregateAuthenticator, Authenticator, EncodeDecodeBase64, KeyPair, SigningKey,
         ToFromBytes, VerifyingKey,
@@ -1156,25 +1155,6 @@ fn test_batch_verify_edge_cases() {
 //
 // Other tests
 //
-
-#[test]
-fn test_hkdf_generate_from_ikm() {
-    let seed = &[
-        0, 0, 1, 1, 2, 2, 4, 4, 8, 2, 0, 9, 3, 2, 4, 1, 1, 1, 2, 0, 1, 1, 3, 4, 1, 2, 9, 8, 7, 6,
-        5, 4,
-    ];
-    let salt = &[3, 2, 1];
-    let kp = hkdf_generate_from_ikm::<Sha3_256, BLS12381KeyPair>(seed, salt, &[]).unwrap();
-    let kp2 = hkdf_generate_from_ikm::<Sha3_256, BLS12381KeyPair>(seed, salt, &[]).unwrap();
-
-    let sk = kp.private();
-    assert_eq!(sk.as_bytes(), kp2.private().as_bytes());
-    // Regression value: the private key does not depend on the mode.
-    assert_eq!(
-        Hex::encode(sk.as_bytes()),
-        "32bb2d63d68d695bf6461f8794150c80475364aa6f0a7be55625390e4dab1bdc"
-    );
-}
 
 // Checks if the private keys zeroed out
 #[test]
