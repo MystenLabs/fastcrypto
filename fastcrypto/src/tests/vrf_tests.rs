@@ -13,8 +13,7 @@ use crate::ristretto255_reference::{
     decode_scalar, encode_scalar, reduce_scalar, Point, Scalar, GROUP_ORDER,
 };
 use crate::ristretto255_tests::{arb_bytes, arb_scalar, GROUP_ORDER_MINUS_ONE};
-use crate::secp256k1_group_tests::{count, samples};
-use crate::test_helpers::verify_serialization;
+use crate::test_helpers::{count, samples, verify_serialization};
 use crate::vrf::ecvrf::{ECVRFKeyPair, ECVRFPrivateKey, ECVRFProof, ECVRFPublicKey};
 use crate::vrf::{VRFKeyPair, VRFProof};
 use ark_ff::{One, Zero};

@@ -3,6 +3,8 @@
 
 use crate::hash::{HashFunction, Sha256};
 use crate::traits::KeyPair;
+use proptest::strategy::{Strategy, ValueTree};
+use proptest::test_runner::TestRunner;
 use rand::prelude::StdRng;
 use rand::SeedableRng;
 use serde::de::DeserializeOwned;
@@ -74,4 +76,16 @@ pub fn signature_test_inputs_different_msg<KP: KeyPair>() -> DifferentMsgsSignat
         pubkeys,
         signatures,
     }
+}
+
+/// `count` values drawn from a proptest strategy.
+pub fn samples<S: Strategy>(strategy: S, count: usize, runner: &mut TestRunner) -> Vec<S::Value> {
+    (0..count)
+        .map(|_| strategy.new_tree(runner).unwrap().current())
+        .collect()
+}
+
+/// The number of values that satisfy the predicate.
+pub fn count<T>(values: &[T], predicate: impl Fn(&T) -> bool) -> usize {
+    values.iter().filter(|v| predicate(v)).count()
 }

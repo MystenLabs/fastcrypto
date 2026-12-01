@@ -12,8 +12,8 @@ use crate::hash::{HashFunction, Sha512};
 use crate::ristretto255_reference::{
     self as reference, add_small, concat, FIELD_MODULUS, GROUP_ORDER,
 };
-use crate::secp256k1_group_tests::{count, samples};
 use crate::serde_helpers::ToFromByteArray;
+use crate::test_helpers::{count, samples};
 use ark_ff::{Field, One, Zero};
 use hex_literal::hex;
 use itertools::Itertools;
