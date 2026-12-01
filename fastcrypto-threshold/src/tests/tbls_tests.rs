@@ -11,6 +11,7 @@ use crate::{tbls::ThresholdBls, types::ThresholdBls12381MinSig};
 use fastcrypto::error::FastCryptoError;
 use fastcrypto::groups::bls12381::{G1Element, G2Element, Scalar, G1_ELEMENT_BYTE_LENGTH};
 use fastcrypto::groups::{GroupElement, HashToGroupElement};
+use fastcrypto::traits::AllowedRng;
 use itertools::Itertools;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -23,8 +24,6 @@ type S = ThresholdBls12381MinSig;
 //
 // Helper functions
 //
-
-const SEED: [u8; 32] = [7; 32];
 
 /// The compressed G1 point with x = 4. It is on the curve but not in the prime-order subgroup
 /// (same as in fastcrypto's BLS12-381 group tests).
@@ -52,7 +51,7 @@ fn sui_round_message(round: u64) -> Vec<u8> {
 }
 
 /// A random polynomial of degree t - 1 and its commitment.
-fn polynomials(t: u16, rng: &mut StdRng) -> (Poly<Scalar>, PublicPoly<G2Element>) {
+fn polynomials(t: u16, rng: &mut impl AllowedRng) -> (Poly<Scalar>, PublicPoly<G2Element>) {
     let private_poly = Poly::<Scalar>::rand(t - 1, rng);
     let public_poly = private_poly.commit();
     (private_poly, public_poly)
@@ -158,7 +157,7 @@ fn sui_aggregate(
 #[test]
 fn test_tbls_e2e() {
     let t = 3;
-    let mut rng = StdRng::from_seed(SEED);
+    let mut rng = thread_rng();
     let (private_poly, public_poly) = polynomials(t, &mut rng);
 
     let share1 = private_poly.eval(share_index(1));
@@ -255,7 +254,7 @@ fn test_tbls_e2e() {
 fn test_aggregate_large_indices() {
     // The Lagrange coefficients of the largest indices: no overflow in their computation.
     let t = 3;
-    let (private_poly, _) = polynomials(t, &mut StdRng::from_seed(SEED));
+    let (private_poly, _) = polynomials(t, &mut thread_rng());
     let msg = sui_round_message(0);
     let full_sig = full_signature(&private_poly, &msg);
     for indices in [[65533, 65534, 65535], [1, 32768, 65535], [65535, 2, 1]] {
@@ -268,7 +267,7 @@ fn test_aggregate_large_indices() {
 #[test]
 fn test_verify() {
     let t = 3;
-    let (private_poly, public_poly) = polynomials(t, &mut StdRng::from_seed(SEED));
+    let (private_poly, public_poly) = polynomials(t, &mut thread_rng());
     let msg = sui_round_message(0);
     let sig = full_signature(&private_poly, &msg);
     assert!(S::verify(&public_poly.c0(), &msg, &sig).is_ok());
@@ -288,7 +287,7 @@ fn test_verify() {
 #[test]
 fn test_partial_verify_batch() {
     let t = 3;
-    let mut rng = StdRng::from_seed(SEED);
+    let mut rng = thread_rng();
     let (private_poly, public_poly) = polynomials(t, &mut rng);
 
     let share1 = private_poly.eval(share_index(1));
@@ -341,7 +340,7 @@ fn test_partial_verify_batch() {
 #[test]
 fn test_verify_poly_evals() {
     let t = 3;
-    let mut rng = StdRng::from_seed(SEED);
+    let mut rng = thread_rng();
     let (private_poly, public_poly) = polynomials(t, &mut rng);
     let evals = |indices: [u16; 3]| indices.map(|i| private_poly.eval(share_index(i)));
 
@@ -376,7 +375,7 @@ fn test_verify_poly_evals() {
 
 #[test]
 fn test_partial_signature_bcs() {
-    let (private_poly, public_poly) = polynomials(3, &mut StdRng::from_seed(SEED));
+    let (private_poly, public_poly) = polynomials(3, &mut thread_rng());
     let msg = sui_round_message(0);
     let sig = S::partial_sign(&private_poly.eval(share_index(5)), &msg);
 
@@ -417,7 +416,7 @@ fn test_partial_signature_bcs() {
 #[test]
 fn test_sui_decode() {
     let nodes = nodes(&PEER_WEIGHTS);
-    let (private_poly, _) = polynomials(PEER_THRESHOLD, &mut StdRng::from_seed(SEED));
+    let (private_poly, _) = polynomials(PEER_THRESHOLD, &mut thread_rng());
     let msg = sui_round_message(0);
     let honest = honest_partial_signatures(&nodes, &private_poly, &msg);
     let encode = |sigs: &[PartialSignature<G1Element>]| {
@@ -449,7 +448,7 @@ fn test_sui_decode() {
 fn test_sui_aggregate() {
     let nodes = nodes(&PEER_WEIGHTS);
     let t = PEER_THRESHOLD;
-    let (private_poly, public_poly) = polynomials(t, &mut StdRng::from_seed(SEED));
+    let (private_poly, public_poly) = polynomials(t, &mut thread_rng());
     let msg = sui_round_message(0);
     let full_sig = full_signature(&private_poly, &msg);
     let honest = honest_partial_signatures(&nodes, &private_poly, &msg);

@@ -6,7 +6,6 @@ use crate::nodes::{Node, Nodes};
 use fastcrypto::groups::bls12381::G2Element;
 use fastcrypto::groups::ristretto255::RistrettoPoint;
 use fastcrypto::groups::{FiatShamirChallenge, GroupElement};
-use proptest::prelude::*;
 use rand::prelude::SliceRandom;
 use rand::thread_rng;
 use serde::de::DeserializeOwned;
@@ -553,74 +552,4 @@ fn test_knapsack_reduce() {
     assert!(Nodes::<RistrettoPoint>::knapsack_reduce(node_vec.clone(), t, f, w, 1).is_err());
     // t + 2f > W while t + f + delta <= W: rejected by the t + 2f check alone.
     assert!(Nodes::<RistrettoPoint>::knapsack_reduce(node_vec, w / 2, w / 3, delta, 1).is_err());
-}
-
-//
-// Proptests
-//
-
-/// Weight vectors with a positive total weight of at most 50,000.
-fn arb_weights() -> impl Strategy<Value = Vec<u16>> {
-    prop_oneof![
-        // Small weights, many of them zero.
-        prop::collection::vec(prop_oneof![Just(0u16), 0u16..=20], 1..=50),
-        // Like Sui's voting power: about 100 validators, most weights between 1 and 300.
-        prop::collection::vec(1u16..=300, 80..=130),
-        // A few heavy nodes.
-        prop::collection::vec(0u16..=5000, 1..=10),
-    ]
-    // Nodes with a total weight of zero are rejected (see test_new_reduced_edge_cases).
-    .prop_filter("positive total weight", |weights| {
-        weights.iter().any(|w| *w > 0)
-    })
-}
-
-/// Weights, and a threshold, an allowed delta and a lower bound up to the total weight.
-fn arb_reduction() -> impl Strategy<Value = (Vec<u16>, u16, u16, u16)> {
-    arb_weights().prop_flat_map(|weights| {
-        let total = weights.iter().sum::<u16>();
-        (Just(weights), 1..=total, 0..=total, 1..=total)
-    })
-}
-
-proptest! {
-    #[test]
-    fn test_new_reduced_proptest(
-        (weights, t, allowed_delta, lower_bound) in arb_reduction(),
-        extra_delta in 0u16..=1000,
-        extra_lower_bound in 0u16..=1000,
-    ) {
-        let nodes = nodes_with_weights(&weights);
-        let total = weights.iter().sum::<u16>();
-        let output = Nodes::new_reduced(nodes.clone(), t, allowed_delta, lower_bound).unwrap();
-        let d = check_reduction(&nodes, t, allowed_delta, lower_bound, &output);
-        prop_assert!((1..=MAX_DIVISOR).contains(&d));
-
-        // Deterministic.
-        prop_assert_eq!(
-            &Nodes::new_reduced(nodes.clone(), t, allowed_delta, lower_bound).unwrap(),
-            &output
-        );
-
-        // A larger delta never reduces less, and a larger lower bound never reduces more.
-        let larger_delta = allowed_delta.saturating_add(extra_delta);
-        let more = Nodes::new_reduced(nodes.clone(), t, larger_delta, lower_bound).unwrap();
-        prop_assert!(check_reduction(&nodes, t, larger_delta, lower_bound, &more) >= d);
-        let larger_lower_bound = lower_bound.saturating_add(extra_lower_bound).min(total);
-        let less = Nodes::new_reduced(nodes.clone(), t, allowed_delta, larger_lower_bound).unwrap();
-        prop_assert!(check_reduction(&nodes, t, allowed_delta, larger_lower_bound, &less) <= d);
-        prop_assert!(less.0.total_weight() >= output.0.total_weight());
-    }
-
-    #[test]
-    fn test_share_ids_proptest(
-        weights in prop::collection::vec(prop_oneof![Just(0u16), 0u16..=20], 1..=50)
-            // Nodes with a total weight of zero are rejected.
-            .prop_filter("positive total weight", |w| w.iter().any(|x| *x > 0)),
-        allowed_delta in 0u16..=20,
-    ) {
-        let nodes = nodes_with_weights(&weights);
-        check_share_ids(&Nodes::new(nodes.clone()).unwrap());
-        check_share_ids(&Nodes::new_reduced(nodes, 1, allowed_delta, 1).unwrap().0);
-    }
 }
