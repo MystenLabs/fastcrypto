@@ -642,14 +642,11 @@ fn test_v2_inputs_use_extended_issuer_wire_format() {
     // https://github.com/MystenLabs/zklogin-circuits/blob/98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b/src/lib/proverResponse.ts#L4-L10
     let seed_hex = "0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b";
     let json = r#"{
-        "proofPoints":{"a":[],"b":[],"c":[]},
+        "proofPoints":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e",
         "extIss":"\"iss\":\"https://issuer.example\",",
         "headerBase64":"eyJhbGciOiJSUzI1NiIsImtpZCI6ImtleSJ9",
         "addressSeed":"0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b"
     }"#;
-    // JSON parsing validates the proof points. Use a real proof.
-    let json = json.replace(r#"{"a":[],"b":[],"c":[]}"#, &dev_v2_proof_points_json());
-    let json = json.as_str();
     let mut input: ZkLoginInputsV2 = serde_json::from_str(json).unwrap();
     input.init().unwrap();
     assert_eq!(input.jwt_details.iss, "https://issuer.example");
@@ -765,23 +762,13 @@ fn test_bitarray_to_bytearray() {
 /// A real response of the dev-v2 prover for the zklogin-circuits@98f83f0 circuit.
 /// The JWT came from jwt-tester with its 8192-bit key `sui-key-id-8192`.
 /// Wallet inputs: test/vectors/sampleWalletInputs.json (max epoch 10) with a random salt.
-const DEV_V2_PROVER_RESPONSE: &str = r##"{"proofPoints":{"a":["3672349573138177599136904591772136128615295541414131525892912980311258613017","5467361857313536954177754187819314022656953804432145065103436331598939779249","1"],"b":[["3621969240695771382761921829801197197415465177139332043220269132643989232448","5424528374566235872088110579249089143759049625077902960702667499406875490381"],["6994112895913652805541628232059927104007885466568574872314282220414329649022","12013973278309517198105543956882880226502234878355137608655172590538533080238"],["1","0"]],"c":["6723038257690032669372610946335699590412556043141499607227581732061744475653","18277134152597580402304962298141919281459611366933030893849925862357869941859","1"]},"extIss":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerBase64":"eyJraWQiOiJzdWkta2V5LWlkLTgxOTIiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9","addressSeed":"0x6cf4834879b9d06e73191ab9403b84dfdb2a113815b40ae1c5b55d1f7e6208f0"}"##;
-
-/// The `proofPoints` value of [DEV_V2_PROVER_RESPONSE] as a JSON string.
-fn dev_v2_proof_points_json() -> String {
-    let response: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
-    response["proofPoints"].to_string()
-}
+/// The prover sent the proof as decimal strings. This copy has the same proof in the hex form.
+const DEV_V2_PROVER_RESPONSE: &str = r##"{"proofPoints":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e","extIss":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerBase64":"eyJraWQiOiJzdWkta2V5LWlkLTgxOTIiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9","addressSeed":"0x6cf4834879b9d06e73191ab9403b84dfdb2a113815b40ae1c5b55d1f7e6208f0"}"##;
 
 #[test]
 fn test_v2_proof_points_wire_formats() {
     let input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
     let proof = &input.proof_points;
-
-    // JSON keeps the Circom decimal form.
-    let json = serde_json::to_value(&input).unwrap();
-    let expected: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
-    assert_eq!(json["proofPoints"], expected["proofPoints"]);
 
     // The compressed form is fixed. A change here breaks the V2 wire format.
     // Each coordinate is little-endian. The top bit is set if y is the larger of y and -y.
@@ -792,6 +779,10 @@ fn test_v2_proof_points_wire_formats() {
         "052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e", // c.x
     );
     assert_eq!(Hex::encode(proof.to_bytes()), expected);
+
+    // JSON uses the same bytes as "0x" followed by lowercase hex.
+    let json = serde_json::to_value(&input).unwrap();
+    assert_eq!(json["proofPoints"], format!("0x{expected}"));
 
     // BCS starts with the 128 compressed bytes, with no length prefix.
     let bytes = bcs::to_bytes(&input).unwrap();

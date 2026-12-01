@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use ark_bn254::{Fq, Fq2, Fr, G1Affine, G1Projective, G2Affine, G2Projective};
-use ark_ec::AffineRepr;
 use ark_ff::BigInteger;
 use ark_ff::PrimeField;
 use fastcrypto::error::FastCryptoError;
@@ -137,18 +136,6 @@ impl From<&Bn254FqElement> for Fq {
     }
 }
 
-/// Convert arkworks' Fq to Bn254FqElement.
-impl From<&Fq> for Bn254FqElement {
-    fn from(f: &Fq) -> Self {
-        Bn254FqElement(
-            f.into_bigint()
-                .to_bytes_be()
-                .try_into()
-                .expect("An Fq element is 32 bytes"),
-        )
-    }
-}
-
 /// Convert Bn254FrElement type to arkworks' Fr.
 impl From<&Bn254FrElement> for Fr {
     fn from(f: &Bn254FrElement) -> Self {
@@ -195,23 +182,6 @@ pub(crate) fn g2_affine_from_str_projective(s: &CircomG2) -> Result<G2Affine, Fa
     }
 
     Ok(g2)
-}
-
-/// Serialize an affine G1 point as Circom projective coordinates.
-/// A finite point becomes (x, y, 1). The point at infinity has z = 0.
-pub(crate) fn g1_affine_to_str_projective(p: &G1Affine) -> CircomG1 {
-    let p = p.into_group();
-    vec![(&p.x).into(), (&p.y).into(), (&p.z).into()]
-}
-
-/// Serialize an affine G2 point as Circom projective coordinates.
-/// A finite point becomes (x, y, 1). The point at infinity has z = 0.
-pub(crate) fn g2_affine_to_str_projective(p: &G2Affine) -> CircomG2 {
-    let p = p.into_group();
-    [p.x, p.y, p.z]
-        .iter()
-        .map(|c| vec![(&c.c0).into(), (&c.c1).into()])
-        .collect()
 }
 
 #[cfg(test)]

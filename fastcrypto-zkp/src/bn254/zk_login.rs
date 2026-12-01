@@ -13,8 +13,8 @@ use crate::bn254::poseidon::poseidon_merkle_tree;
 use crate::bn254::zk_login_api::CircuitVersion;
 use crate::bn254::FieldElement;
 use crate::zk_login_utils::{
-    g1_affine_from_str_projective, g1_affine_to_str_projective, g2_affine_from_str_projective,
-    g2_affine_to_str_projective, Bn254FrElement, CircomG1, CircomG2,
+    g1_affine_from_str_projective, g2_affine_from_str_projective, Bn254FrElement, CircomG1,
+    CircomG2,
 };
 pub use ark_bn254::{Bn254, Fr as Bn254Fr};
 pub use ark_ff::ToConstraintField;
@@ -28,7 +28,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_with::{As, Same};
+use serde_with::{DeserializeAs, IfIsHumanReadable, Same, SerializeAs};
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::collections::HashMap;
 use std::error::Error;
@@ -668,7 +668,8 @@ pub type AddressSeed = [u8; 32];
 #[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZkLoginInputsV2 {
-    #[schemars(with = "ZkLoginProof")]
+    /// A 128-byte compressed proof, represented in JSON as "0x" followed by 256 hex characters.
+    #[schemars(with = "String")]
     proof_points: ZkLoginProofV2,
     ext_iss: String,
     header_base64: String,
@@ -822,19 +823,8 @@ impl ZkLoginProof {
     }
 }
 
-impl From<&Proof<Bn254>> for ZkLoginProof {
-    fn from(proof: &Proof<Bn254>) -> Self {
-        ZkLoginProof {
-            a: g1_affine_to_str_projective(&proof.a),
-            b: g2_affine_to_str_projective(&proof.b),
-            c: g1_affine_to_str_projective(&proof.c),
-        }
-    }
-}
-
-/// A V2 Groth16 proof with two wire formats.
-/// JSON uses the Circom decimal form, as [ZkLoginProof] does.
-/// BCS uses the 128-byte arkworks compressed form, with no length prefix.
+/// A V2 Groth16 proof in the 128-byte arkworks compressed form.
+/// JSON uses "0x" followed by 256 hex characters. BCS uses the bytes, with no length prefix.
 /// As in V1, decoding does only cheap checks. Verification does the subgroup check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZkLoginProofV2(Proof<Bn254>);
@@ -867,29 +857,20 @@ impl ZkLoginProofV2 {
     }
 }
 
+/// Hex in JSON. Fixed-length bytes in BCS.
+type ProofBytesAs =
+    IfIsHumanReadable<fastcrypto::encoding::Hex, [Same; ZkLoginProofV2::BYTE_LENGTH]>;
+
 impl Serialize for ZkLoginProofV2 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if serializer.is_human_readable() {
-            ZkLoginProof::from(&self.0).serialize(serializer)
-        } else {
-            As::<[Same; Self::BYTE_LENGTH]>::serialize(&self.to_bytes(), serializer)
-        }
+        ProofBytesAs::serialize_as(&self.to_bytes(), serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for ZkLoginProofV2 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        if deserializer.is_human_readable() {
-            let proof = ZkLoginProof::deserialize(deserializer)?;
-            proof
-                .as_arkworks()
-                .map(ZkLoginProofV2)
-                .map_err(serde::de::Error::custom)
-        } else {
-            let bytes: [u8; Self::BYTE_LENGTH] =
-                As::<[Same; Self::BYTE_LENGTH]>::deserialize(deserializer)?;
-            Self::from_bytes(&bytes).map_err(serde::de::Error::custom)
-        }
+        let bytes: [u8; Self::BYTE_LENGTH] = ProofBytesAs::deserialize_as(deserializer)?;
+        Self::from_bytes(&bytes).map_err(serde::de::Error::custom)
     }
 }
 
