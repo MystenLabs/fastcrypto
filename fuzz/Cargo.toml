@@ -178,3 +178,10 @@ path = "fuzz_targets/mldsa65_verify.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ecvrf_verify"
+path = "fuzz_targets/ecvrf_verify.rs"
+test = false
+doc = false
+bench = false

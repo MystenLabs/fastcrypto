@@ -12,8 +12,8 @@ use crate::hash::{HashFunction, Sha512};
 use crate::ristretto255_reference::{
     self as reference, add_small, concat, FIELD_MODULUS, GROUP_ORDER,
 };
-use crate::secp256k1_group_tests::{count, samples};
 use crate::serde_helpers::ToFromByteArray;
+use crate::test_helpers::{count, samples};
 use ark_ff::{Field, One, Zero};
 use hex_literal::hex;
 use itertools::Itertools;
@@ -785,7 +785,7 @@ fn test_vectors() {
 /// point), those below 2^252 < l, those near 0, l, p, 2^255 and 2^256, those whose most significant
 /// bytes are those of l or p, and encodings of points, unchanged, negated (p - s, which is odd for
 /// s != 0), with the top bit set or with another bit flipped.
-fn arb_bytes() -> impl Strategy<Value = [u8; 32]> {
+pub(crate) fn arb_bytes() -> impl Strategy<Value = [u8; 32]> {
     let near = prop_oneof![
         Just([0; 32]),
         Just(GROUP_ORDER),
@@ -829,7 +829,7 @@ fn arb_bytes() -> impl Strategy<Value = [u8; 32]> {
 
 /// Scalars, biased towards edge cases: 0, ±1, 2^k and 2^k - 1 for every k, l - 1, ..., l - 20,
 /// integers below 2^64 and arbitrary scalars.
-fn arb_scalar() -> impl Strategy<Value = reference::Scalar> {
+pub(crate) fn arb_scalar() -> impl Strategy<Value = reference::Scalar> {
     let one = reference::Scalar::one();
     prop_oneof![
         prop_oneof![Just(reference::Scalar::zero()), Just(one), Just(-one)],

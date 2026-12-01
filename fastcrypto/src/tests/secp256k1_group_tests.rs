@@ -9,6 +9,7 @@ use crate::groups::{
 };
 use crate::secp256r1_tests::add_small;
 use crate::serde_helpers::ToFromByteArray;
+use crate::test_helpers::{count, samples};
 use ark_ec::CurveGroup;
 use ark_ff::{BigInteger, PrimeField};
 use hex_literal::hex;
@@ -19,7 +20,6 @@ use k256::test_vectors::group::{ADD_TEST_VECTORS, MUL_TEST_VECTORS};
 use k256::{AffinePoint, EncodedPoint, U256};
 use num_bigint::BigUint;
 use proptest::prelude::*;
-use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 use rand::rngs::StdRng;
 use rand::{RngCore, SeedableRng};
@@ -220,22 +220,6 @@ fn fastcrypto_verifies(public_key: &[u8; 32], message: &[u8], signature: &[u8; 6
         (Ok(pk), Ok(sig)) => pk.verify(message, &sig).is_ok(),
         _ => false,
     }
-}
-
-/// `count` values drawn from a proptest strategy.
-pub(crate) fn samples<S: Strategy>(
-    strategy: S,
-    count: usize,
-    runner: &mut TestRunner,
-) -> Vec<S::Value> {
-    (0..count)
-        .map(|_| strategy.new_tree(runner).unwrap().current())
-        .collect()
-}
-
-/// The number of values that satisfy the predicate.
-pub(crate) fn count<T>(values: &[T], predicate: impl Fn(&T) -> bool) -> usize {
-    values.iter().filter(|v| predicate(v)).count()
 }
 
 //
