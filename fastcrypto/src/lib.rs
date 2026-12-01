@@ -53,6 +53,10 @@ pub mod slip10_tests;
 pub mod encoding_tests;
 
 #[cfg(test)]
+#[path = "tests/keccak_reference.rs"]
+pub mod keccak_reference;
+
+#[cfg(test)]
 #[path = "tests/ristretto255_reference.rs"]
 pub mod ristretto255_reference;
 

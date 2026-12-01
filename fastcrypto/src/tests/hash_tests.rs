@@ -5,14 +5,14 @@ use crate::hash::{
     Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, MultisetHash,
     ReverseWrapper, Sha256, Sha3_256, Sha3_512, Sha512,
 };
+use crate::keccak_reference::{keccak, KECCAK_PADDING, SHA3_PADDING};
+use crate::test_helpers::random_bytes;
 use digest::core_api::BlockSizeUser;
 use digest::OutputSizeUser;
 use hex_literal::hex;
 use itertools::Itertools;
 use proptest::collection::vec;
 use proptest::prelude::*;
-use rand::rngs::StdRng;
-use rand::{RngCore, SeedableRng};
 use rust_secp256k1::hashes::{sha256, sha512, Hash as _};
 use std::collections::HashSet;
 use std::io::Write;
@@ -84,7 +84,7 @@ const SHA512_SPEC: Spec = Spec {
 
 const SHA3_256_SPEC: Spec = Spec {
     block_size: 136,
-    oracle: |m| keccak_reference(m, 32, SHA3_PADDING),
+    oracle: |m| keccak(m, 32, SHA3_PADDING),
     vectors: &[
         (
             b"",
@@ -107,7 +107,7 @@ const SHA3_256_SPEC: Spec = Spec {
 
 const SHA3_512_SPEC: Spec = Spec {
     block_size: 72,
-    oracle: |m| keccak_reference(m, 64, SHA3_PADDING),
+    oracle: |m| keccak(m, 64, SHA3_PADDING),
     vectors: &[
         (b"", &hex!("a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26")),
         (NIST_1600, &hex!("e76dfad22084a8b1467fcf2ffa58361bec7628edf5f3fdc0e4805dc48caeeca81b7c13c30adf52a3659584739a2df46be589c51ca1a4a8416df6545a1ce8ba00")),
@@ -119,7 +119,7 @@ const SHA3_512_SPEC: Spec = Spec {
 /// The original Keccak (Ethereum), not SHA3-256: only the padding differs.
 const KECCAK256_SPEC: Spec = Spec {
     block_size: 136,
-    oracle: |m| keccak_reference(m, 32, KECCAK_PADDING),
+    oracle: |m| keccak(m, 32, KECCAK_PADDING),
     vectors: &[
         (
             b"",
@@ -181,73 +181,6 @@ macro_rules! for_each_hash_function {
         $check::<Keccak256, 32>(&KECCAK256_SPEC $(, $arg)*);
         $check::<Blake2b256, 32>(&BLAKE2B256_SPEC $(, $arg)*);
     }};
-}
-
-/// The first padding byte of SHA-3: the domain bits 01 followed by the first bit of pad10*1 (FIPS
-/// 202, section 6.1, bits read from the least significant one). The original Keccak, used by
-/// Ethereum and by [Keccak256], has no domain bits.
-pub(crate) const SHA3_PADDING: u8 = 0x06;
-const KECCAK_PADDING: u8 = 0x01;
-
-/// Keccak[c] with c = 2 * output_len (FIPS 202, sections 3 to 5). The lanes are a[x + 5y], the
-/// round constants are the outputs of the LFSR rc(t) of algorithm 5, and the ρ offsets and the π
-/// moves come from the (x, y) walk of algorithms 2 and 3.
-pub(crate) fn keccak_reference(message: &[u8], output_len: usize, padding: u8) -> Vec<u8> {
-    let rate = 200 - 2 * output_len;
-    let mut padded = [message, &[padding]].concat();
-    padded.resize(padded.len().div_ceil(rate) * rate, 0);
-    *padded.last_mut().unwrap() |= 0x80;
-
-    let mut a = [0u64; 25];
-    for block in padded.chunks(rate) {
-        for (lane, bytes) in a.iter_mut().zip(block.chunks(8)) {
-            *lane ^= u64::from_le_bytes(bytes.try_into().unwrap());
-        }
-        let mut lfsr = 1u8;
-        for _round in 0..24 {
-            // θ
-            let c: [u64; 5] = std::array::from_fn(|x| (0..5).fold(0, |c, y| c ^ a[x + 5 * y]));
-            for x in 0..5 {
-                let d = c[(x + 4) % 5] ^ c[(x + 1) % 5].rotate_left(1);
-                (0..5).for_each(|y| a[x + 5 * y] ^= d);
-            }
-            // ρ and π: the t-th lane of the walk from (1, 0) is rotated by (t + 1)(t + 2) / 2 and
-            // moved to the next position of the walk.
-            let (mut x, mut y, mut lane) = (1, 0, a[1]);
-            for t in 0..24 {
-                (x, y) = (y, (2 * x + 3 * y) % 5);
-                lane = std::mem::replace(
-                    &mut a[x + 5 * y],
-                    lane.rotate_left((t + 1) * (t + 2) / 2 % 64),
-                );
-            }
-            // χ
-            for y in 0..5 {
-                let row: [u64; 5] = std::array::from_fn(|x| a[x + 5 * y]);
-                for x in 0..5 {
-                    a[x + 5 * y] = row[x] ^ (!row[(x + 1) % 5] & row[(x + 2) % 5]);
-                }
-            }
-            // ι: bit 2^j - 1 of the round constant is the next output of the LFSR.
-            for j in 0..7 {
-                if lfsr & 1 == 1 {
-                    a[0] ^= 1 << ((1 << j) - 1);
-                }
-                lfsr = (lfsr << 1) ^ if lfsr & 0x80 != 0 { 0x71 } else { 0 };
-            }
-        }
-    }
-    a.iter()
-        .flat_map(|lane| lane.to_le_bytes())
-        .take(output_len)
-        .collect()
-}
-
-/// Deterministic pseudo-random bytes.
-pub(crate) fn random_bytes(seed: u8, len: usize) -> Vec<u8> {
-    let mut bytes = vec![0; len];
-    StdRng::from_seed([seed; 32]).fill_bytes(&mut bytes);
-    bytes
 }
 
 fn check_known_answers<H: HashFunction<N>, const N: usize>(spec: &Spec) {

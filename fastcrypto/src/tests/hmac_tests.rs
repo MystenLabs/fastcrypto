@@ -3,9 +3,9 @@
 
 use crate::error::FastCryptoError;
 use crate::hash::{HashFunction, Sha3_256};
-use crate::hash_tests::{keccak_reference, random_bytes, SHA3_PADDING};
 use crate::hmac::{hkdf_sha3_256, hmac_sha3_256, HkdfIkm, HmacKey};
-use crate::secp256k1_group_tests::{count, samples};
+use crate::keccak_reference::{keccak, SHA3_PADDING};
+use crate::test_helpers::{count, random_bytes, samples};
 use crate::traits::{FromUniformBytes, ToFromBytes};
 use hex_literal::hex;
 use proptest::collection::vec;
@@ -24,13 +24,23 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 /// The block size (rate) of SHA3-256 in bytes. Longer HMAC keys are hashed first.
 const BLOCK_SIZE: usize = 136;
 
-/// HKDF-SHA3-256 outputs at most 255 blocks of 32 bytes.
-const MAX_OKM_LENGTH: usize = 255 * 32;
+/// The output size of SHA3-256 in bytes.
+const OUTPUT_SIZE: usize = 32;
+
+/// HKDF-SHA3-256 outputs at most 255 blocks.
+const MAX_OKM_LENGTH: usize = 255 * OUTPUT_SIZE;
 
 /// A hash function for the references, and its block size.
 type HashSpec = (fn(&[u8]) -> Vec<u8>, usize);
-const SHA3_256: HashSpec = (|m| keccak_reference(m, 32, SHA3_PADDING), BLOCK_SIZE);
+const SHA3_256: HashSpec = (|m| keccak(m, OUTPUT_SIZE, SHA3_PADDING), BLOCK_SIZE);
 const SHA256: HashSpec = (|m| sha256::Hash::hash(m).to_byte_array().to_vec(), 64);
+
+/// The numbers of valid and invalid tests in a Wycheproof test set. The tests check them, so they
+/// fail if a test set loses tests.
+type TestCounts = (usize, usize);
+const HMAC_SHA256_TESTS: TestCounts = (66, 108);
+const HKDF_SHA256_TESTS: TestCounts = (83, 3);
+const HMAC_SHA3_256_TESTS: TestCounts = (66, 108);
 
 /// HMAC as in RFC 2104: keys longer than a block are hashed, then padded with zeros to a block.
 fn hmac_reference((hash, block_size): HashSpec, key: &[u8], message: &[u8]) -> Vec<u8> {
@@ -90,13 +100,23 @@ fn check_hkdf(
     okm
 }
 
+/// The numbers of valid and invalid results.
+fn test_counts(results: &[TestResult]) -> TestCounts {
+    (
+        count(results, |r| *r == TestResult::Valid),
+        count(results, |r| *r == TestResult::Invalid),
+    )
+}
+
 /// Checks that the tag of each test of a Wycheproof MAC test set matches if and only if the test
-/// is valid, and returns the result, key length and tag size of each test.
+/// is valid, and the numbers of tests. Returns the key length and tag size of each test.
 fn check_wycheproof_mac(
     name: wycheproof::mac::TestName,
+    counts: TestCounts,
     mac: impl Fn(&[u8], &[u8]) -> Vec<u8>,
-) -> Vec<(TestResult, usize, usize)> {
-    let mut tests = Vec::new();
+) -> Vec<(usize, usize)> {
+    let mut results = Vec::new();
+    let mut sizes = Vec::new();
     for test_group in wycheproof::mac::TestSet::load(name).unwrap().test_groups {
         for test in test_group.tests {
             let tag = mac(&test.key, &test.msg);
@@ -104,10 +124,12 @@ fn check_wycheproof_mac(
                 tag[..test_group.tag_size / 8] == *test.tag,
                 test.result == TestResult::Valid
             );
-            tests.push((test.result, test.key.len(), test_group.tag_size));
+            results.push(test.result);
+            sizes.push((test.key.len(), test_group.tag_size));
         }
     }
-    tests
+    assert_eq!(test_counts(&results), counts);
+    sizes
 }
 
 /// Byte strings of up to three blocks.
@@ -132,26 +154,25 @@ fn arb_okm_length() -> impl Strategy<Value = usize> {
 fn test_references_on_wycheproof() {
     // The references are generic over the hash function, so Wycheproof's SHA-256 test sets check
     // them, including the HKDF length limit.
-    let mut results: Vec<_> =
-        check_wycheproof_mac(wycheproof::mac::TestName::HmacSha256, |key, message| {
-            hmac_reference(SHA256, key, message)
-        })
-        .into_iter()
-        .map(|(result, _, _)| result)
-        .collect();
+    check_wycheproof_mac(
+        wycheproof::mac::TestName::HmacSha256,
+        HMAC_SHA256_TESTS,
+        |key, message| hmac_reference(SHA256, key, message),
+    );
+    let mut results = Vec::new();
     let test_set = wycheproof::hkdf::TestSet::load(wycheproof::hkdf::TestName::HkdfSha256).unwrap();
     for test_group in test_set.test_groups {
         for test in test_group.tests {
             let okm = hkdf_reference(SHA256, &test.ikm, &test.salt, &test.info, test.size);
             match test.result {
                 TestResult::Valid => assert_eq!(okm.unwrap(), *test.okm),
-                _ => assert!(okm.is_none() && test.size == MAX_OKM_LENGTH + 1),
+                // The invalid tests ask for one byte more than 255 blocks of SHA-256.
+                _ => assert!(okm.is_none() && test.size == 255 * sha256::Hash::LEN + 1),
             }
             results.push(test.result);
         }
     }
-    assert_eq!(count(&results, |r| *r == TestResult::Valid), 66 + 83);
-    assert_eq!(count(&results, |r| *r == TestResult::Invalid), 108 + 3);
+    assert_eq!(test_counts(&results), HKDF_SHA256_TESTS);
 }
 
 //
@@ -160,14 +181,16 @@ fn test_references_on_wycheproof() {
 
 #[test]
 fn test_hmac_wycheproof() {
-    let tests = check_wycheproof_mac(wycheproof::mac::TestName::HmacSha3_256, check_hmac);
+    let (key_lengths, tag_sizes): (BTreeSet<_>, BTreeSet<_>) = check_wycheproof_mac(
+        wycheproof::mac::TestName::HmacSha3_256,
+        HMAC_SHA3_256_TESTS,
+        check_hmac,
+    )
+    .into_iter()
+    .unzip();
     // The tags are truncated to 128 or 256 bits, the invalid ones are modified tags, and none of
     // the keys is longer than a block.
-    assert_eq!(count(&tests, |t| t.0 == TestResult::Valid), 66);
-    assert_eq!(count(&tests, |t| t.0 == TestResult::Invalid), 108);
-    let key_lengths: BTreeSet<_> = tests.iter().map(|t| t.1).collect();
     assert_eq!(key_lengths, BTreeSet::from([16, 32, 65]));
-    let tag_sizes: BTreeSet<_> = tests.iter().map(|t| t.2).collect();
     assert_eq!(tag_sizes, BTreeSet::from([128, 256]));
 }
 
@@ -495,10 +518,10 @@ fn test_proptest_strategies_are_not_vacuous() {
     check("hashed keys", count(&bytes, |b| b.len() > BLOCK_SIZE), 500);
 
     let lengths = samples(arb_okm_length(), SAMPLES, &mut runner);
-    check("one block", count(&lengths, |l| *l <= 32), 10);
+    check("one block", count(&lengths, |l| *l <= OUTPUT_SIZE), 10);
     check(
         "more blocks",
-        count(&lengths, |l| (33..=1000).contains(l)),
+        count(&lengths, |l| (OUTPUT_SIZE + 1..=1000).contains(l)),
         400,
     );
     check("maximum", count(&lengths, |l| *l == MAX_OKM_LENGTH), 40);
