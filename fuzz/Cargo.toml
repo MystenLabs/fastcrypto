@@ -25,6 +25,7 @@ curve25519-dalek = "4.1.3"
 ecdsa = { version = "0.16.9", features = ["verifying"] }
 fastcrypto = { path = "../fastcrypto", features = ["experimental"] }
 fastcrypto-pq = { path = "../fastcrypto-pq" }
+fastcrypto-threshold = { path = "../fastcrypto-threshold" }
 hex-literal = "0.4.1"
 # k256 is an independent secp256k1 implementation that the secp256k1 targets compare with. Same
 # version as the dev-dependency of fastcrypto: unlike later versions, its recovery accepts high-s
@@ -182,6 +183,13 @@ bench = false
 [[bin]]
 name = "ecvrf_verify"
 path = "fuzz_targets/ecvrf_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tbls_partial_signatures"
+path = "fuzz_targets/tbls_partial_signatures.rs"
 test = false
 doc = false
 bench = false
