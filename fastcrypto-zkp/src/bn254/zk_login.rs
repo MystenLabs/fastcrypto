@@ -1,6 +1,7 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+use fastcrypto::rsa::{Base64UrlUnpadded, Encoding};
 use fastcrypto::{error::FastCryptoResult, jwt_utils::JWTHeader};
 use reqwest::Client;
 use serde_json::Value;
@@ -526,11 +527,10 @@ pub struct Claim {
     index_mod_4: u8,
 }
 
-/// A struct of parsed JWT details, consists of kid, header, iss.
+/// A struct of parsed JWT details, consists of kid and iss.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct JWTDetails {
     kid: String,
-    header: String,
     iss: String,
 }
 
@@ -538,14 +538,9 @@ impl JWTDetails {
     /// Read in the Claim and header string. Parse and validate kid, header, iss as JWT details.
     pub fn new(header_base64: &str, claim: &Claim) -> Result<Self, FastCryptoError> {
         let ext_claim = decode_base64_url(&claim.value, &claim.index_mod_4)?;
-        Self::from_header_and_iss(header_base64, verify_extended_claim(&ext_claim, ISS)?)
-    }
-
-    fn from_header_and_iss(header_base64: &str, iss: String) -> Result<Self, FastCryptoError> {
-        let header = JWTHeader::new(header_base64)?;
+        let iss = verify_extended_claim(&ext_claim, ISS)?;
         Ok(JWTDetails {
-            kid: header.kid,
-            header: header_base64.to_string(),
+            kid: JWTHeader::new(header_base64)?.kid,
             iss,
         })
     }
@@ -672,7 +667,8 @@ pub struct ZkLoginInputsV2 {
     #[schemars(with = "String")]
     proof_points: ZkLoginProofV2,
     ext_iss: String,
-    header_base64: String,
+    /// The decoded JWT header (JSON text). The circuit hashes its base64url form.
+    header: String,
     /// A 32-byte seed, represented in JSON as "0x" followed by 64 hex characters.
     #[serde_as(as = "serde_with::IfIsHumanReadable<fastcrypto::encoding::Hex>")]
     #[schemars(with = "String")]
@@ -686,6 +682,11 @@ impl ZkLoginInputsV2 {
     fn init(&mut self) -> Result<Self, FastCryptoError> {
         self.jwt_details = self.parse_jwt_details()?;
         Ok(self.clone())
+    }
+
+    /// The length of the header as unpadded base64url.
+    fn header_base64_len(&self) -> usize {
+        Base64UrlUnpadded::encoded_len(self.header.as_bytes())
     }
 
     pub(super) fn validated_iss_and_kid(&self) -> Result<(String, String), FastCryptoError> {
@@ -724,10 +725,14 @@ impl ZkLoginInputsV2 {
         {
             return Err(FastCryptoError::InvalidInput);
         }
-        if self.header_base64.len() > usize::from(config.max_header_len_b64) {
+        if self.header_base64_len() > usize::from(config.max_header_len_b64) {
             return Err(FastCryptoError::GeneralError("Header too long".to_string()));
         }
-        JWTDetails::from_header_and_iss(&self.header_base64, parse_v2_ext_iss(&self.ext_iss)?)
+        let iss = parse_v2_ext_iss(&self.ext_iss)?;
+        Ok(JWTDetails {
+            kid: JWTHeader::from_json(self.header.as_bytes())?.kid,
+            iss,
+        })
     }
 
     fn encode_public_inputs_transcript(
@@ -740,7 +745,7 @@ impl ZkLoginInputsV2 {
         if self.ext_iss.is_empty() || !self.ext_iss.is_ascii() {
             return Err(FastCryptoError::InvalidInput);
         }
-        if self.header_base64.len() > usize::from(config.max_header_len_b64) {
+        if self.header_base64_len() > usize::from(config.max_header_len_b64) {
             return Err(FastCryptoError::GeneralError("Header too long".to_string()));
         }
         let max_modulus_len = usize::from(config.max_rsa_bits / 8);
@@ -759,7 +764,8 @@ impl ZkLoginInputsV2 {
         )?;
         append_length_prefixed_padded_bytes(
             &mut transcript,
-            self.header_base64.as_bytes(),
+            // The circuit hashes the header as unpadded base64url.
+            Base64UrlUnpadded::encode_string(self.header.as_bytes()).as_bytes(),
             usize::from(config.max_header_len_b64),
         )?;
         append_fixed_width_be(&mut transcript, modulus, max_modulus_len)?;

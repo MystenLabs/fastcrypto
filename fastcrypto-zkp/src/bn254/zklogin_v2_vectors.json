@@ -9,7 +9,8 @@
         "address is Blake2b-256(0x08 || len(iss) as 1 byte || iss || addressSeed), with the decoded iss.",
         "login: jwt is signed with an insecure dev RSA key, not the issuer's key. jwk is its public key, with n and e in unpadded base64url.",
         "login: a client (TS SDK) reads inputs and must produce expected.nonce, expected.addressSeed, and expected.address.",
-        "login: a verifier (fastcrypto, Sui, Rust SDK) reads expected.extIss, expected.headerBase64, and expected.addressSeed as the signature fields, with ephemeralPublicKey, maxEpoch, and jwk. It must produce expected.iss, expected.address, and expected.publicInputsHash.",
+        "login: a verifier (fastcrypto, Sui, Rust SDK) reads expected.extIss, expected.header, and expected.addressSeed as the signature fields, with ephemeralPublicKey, maxEpoch, and jwk. It must produce expected.iss, expected.address, and expected.publicInputsHash.",
+        "login: expected.header is the decoded JWT header. A verifier encodes it as unpadded base64url for the transcript.",
         "The name of each case says what it tests and why it is in the file.",
         "Optional cases may be skipped. A consumer that runs one must match it or throw an error.",
         "proofPoints: inputs.proofPoints is the decimal proof from rapidsnark. expected.proofPoints is the 128-byte compressed proof that the prover returns: a || b || c in the arkworks compressed form."
@@ -194,7 +195,7 @@
                 "iss": "https://accounts.google.com",
                 "address": "0x8396e29168353eb9d2c6f3cfa5804acd76e07132d3476a185cb7500243f41841",
                 "extIss": "\"iss\":\"https://accounts.google.com\",",
-                "headerBase64": "eyJhbGciOiJSUzI1NiIsImtpZCI6InprbG9naW4tdjItdmVjdG9ycy0yMDQ4IiwidHlwIjoiSldUIn0",
+                "header": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "11273181090060122964216178090189330611393729299283979039507336462736916592596"
             }
         },
@@ -221,7 +222,7 @@
                 "iss": "https://www.facebook.com",
                 "address": "0xe3df66d2d01e96bdd054d99e068a96f59e3d4e7c49c950ceb19bd6fafb48f5fa",
                 "extIss": "\"iss\":\"https:\\/\\/www.facebook.com\",",
-                "headerBase64": "eyJhbGciOiJSUzI1NiIsImtpZCI6InprbG9naW4tdjItdmVjdG9ycy0yMDQ4IiwidHlwIjoiSldUIn0",
+                "header": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "7773085051607532857551365695073494157194072445715911633264738198876371162562"
             }
         },
@@ -248,7 +249,7 @@
                 "iss": "https://accounts.google.com",
                 "address": "0x8396e29168353eb9d2c6f3cfa5804acd76e07132d3476a185cb7500243f41841",
                 "extIss": "\"iss\":\"https://accounts.google.com\"}",
-                "headerBase64": "eyJhbGciOiJSUzI1NiIsImtpZCI6InprbG9naW4tdjItdmVjdG9ycy0yMDQ4IiwidHlwIjoiSldUIn0",
+                "header": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "6523052467140182627823804144070162651916601627470980838963098547601739869686"
             }
         },
@@ -275,7 +276,7 @@
                 "iss": "https://accounts.google.com",
                 "address": "0x8396e29168353eb9d2c6f3cfa5804acd76e07132d3476a185cb7500243f41841",
                 "extIss": "\"iss\" : \"https://accounts.google.com\" ,",
-                "headerBase64": "eyJhbGciOiJSUzI1NiIsImtpZCI6InprbG9naW4tdjItdmVjdG9ycy0yMDQ4IiwidHlwIjoiSldUIn0",
+                "header": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "3828196383388282410416144533393729589833185347883054796729209586098177497993"
             }
         },
@@ -302,7 +303,7 @@
                 "iss": "https://iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
                 "address": "0xcbca62ffc51fc379feab4fe34e21da74f36a0e44f9de481a709281a18b23f9ef",
                 "extIss": "\"iss\":\"https://iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\",",
-                "headerBase64": "eyJhbGciOiJSUzI1NiIsImtpZCI6Imtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2trayIsInR5cCI6IkpXVCJ9",
+                "header": "{\"alg\":\"RS256\",\"kid\":\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "5377083009344026816616028052409520459045866499273158856052489566810887636276"
             }
         }

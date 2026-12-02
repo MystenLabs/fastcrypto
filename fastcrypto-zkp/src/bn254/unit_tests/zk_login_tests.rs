@@ -28,6 +28,7 @@ use fastcrypto::ed25519::Ed25519KeyPair;
 use fastcrypto::encoding::{Base64, Encoding, Hex};
 use fastcrypto::error::FastCryptoError;
 use fastcrypto::jwt_utils::JWTHeader;
+use fastcrypto::rsa::{Base64UrlUnpadded, Encoding as _};
 use fastcrypto::traits::KeyPair;
 use imbl::hashmap::HashMap as ImHashMap;
 use num_bigint::BigUint;
@@ -569,8 +570,8 @@ fn test_v2_public_inputs_hash_matches_circuit_fixture() {
     let input = ZkLoginInputsV2 {
         proof_points: super::ZkLoginProofV2(Default::default()),
         ext_iss: "\"iss\":\"https://issuer.example\",".to_string(),
-        header_base64: "eyJhbGciOiJSUzI1NiIsImtpZCI6ImJlbmNobWFyay1rZXkiLCJ0eXAiOiJKV1QifQ"
-            .to_string(),
+        // The fixture hashes "eyJhbGciOiJSUzI1NiIsImtpZCI6ImJlbmNobWFyay1rZXkiLCJ0eXAiOiJKV1QifQ".
+        header: r#"{"alg":"RS256","kid":"benchmark-key","typ":"JWT"}"#.to_string(),
         address_seed: BigUint::from_str(
             "46548047783484547733969084694273676712292427372185332440625037714802126242682",
         )
@@ -644,7 +645,7 @@ fn test_v2_inputs_use_extended_issuer_wire_format() {
     let json = r#"{
         "proofPoints":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e",
         "extIss":"\"iss\":\"https://issuer.example\",",
-        "headerBase64":"eyJhbGciOiJSUzI1NiIsImtpZCI6ImtleSJ9",
+        "header":"{\"alg\":\"RS256\",\"kid\":\"key\"}",
         "addressSeed":"0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b"
     }"#;
     let mut input: ZkLoginInputsV2 = serde_json::from_str(json).unwrap();
@@ -661,7 +662,7 @@ fn test_v2_inputs_use_extended_issuer_wire_format() {
     let expected = bcs::to_bytes(&(
         &input.proof_points,
         &input.ext_iss,
-        &input.header_base64,
+        &input.header,
         input.address_seed,
     ))
     .unwrap();
@@ -762,8 +763,9 @@ fn test_bitarray_to_bytearray() {
 /// A real response of the dev-v2 prover for the zklogin-circuits@98f83f0 circuit.
 /// The JWT came from jwt-tester with its 8192-bit key `sui-key-id-8192`.
 /// Wallet inputs: test/vectors/sampleWalletInputs.json (max epoch 10) with a random salt.
-/// The prover sent the proof as decimal strings. This copy has the same proof in the hex form.
-const DEV_V2_PROVER_RESPONSE: &str = r##"{"proofPoints":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e","extIss":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerBase64":"eyJraWQiOiJzdWkta2V5LWlkLTgxOTIiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9","addressSeed":"0x6cf4834879b9d06e73191ab9403b84dfdb2a113815b40ae1c5b55d1f7e6208f0"}"##;
+/// The prover sent the proof as decimal strings and the header as base64url.
+/// This copy has the same proof in the hex form and the decoded header.
+const DEV_V2_PROVER_RESPONSE: &str = r##"{"proofPoints":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e","extIss":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","header":"{\"kid\":\"sui-key-id-8192\",\"typ\":\"JWT\",\"alg\":\"RS256\"}","addressSeed":"0x6cf4834879b9d06e73191ab9403b84dfdb2a113815b40ae1c5b55d1f7e6208f0"}"##;
 
 #[test]
 fn test_v2_proof_points_wire_formats() {
@@ -787,9 +789,9 @@ fn test_v2_proof_points_wire_formats() {
     // BCS starts with the 128 compressed bytes, with no length prefix.
     let bytes = bcs::to_bytes(&input).unwrap();
     assert_eq!(bytes[..ZkLoginProofV2::BYTE_LENGTH], proof.to_bytes());
-    // BCS encodes the address seed as 32 raw bytes, with no length prefix.
+    // BCS holds the decoded header. It holds the address seed as 32 raw bytes, with no prefix.
     let expected_len =
-        ZkLoginProofV2::BYTE_LENGTH + 1 + input.ext_iss.len() + 1 + input.header_base64.len() + 32;
+        ZkLoginProofV2::BYTE_LENGTH + 1 + input.ext_iss.len() + 1 + input.header.len() + 32;
     assert_eq!(bytes.len(), expected_len);
     let decoded: ZkLoginInputsV2 = bcs::from_bytes(&bytes).unwrap();
     assert_eq!(&decoded.proof_points, proof);
@@ -850,6 +852,7 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
 }
 
 /// The shared v2 vectors. Source: `test/vectors/v2.json` in MystenLabs/zklogin-circuits.
+/// The file is a verbatim copy. Do not edit it. To update it, copy the source file again.
 /// TODO: Record the source commit after the zklogin-circuits proof compression PR merges.
 const V2_VECTORS: &str = include_str!("../zklogin_v2_vectors.json");
 
@@ -891,6 +894,75 @@ fn test_v2_proof_points_vectors() {
         // Encoding gives the same bytes.
         assert_eq!(proof.to_bytes(), bytes, "{name}");
     }
+}
+
+#[test]
+fn test_v2_login_vectors() {
+    // The vectors have no real proof. Use the dev-v2 proof, because only the fields are tested.
+    let proof: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    let vectors: serde_json::Value = serde_json::from_str(V2_VECTORS).unwrap();
+    let cases = vectors["login"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let (inputs, expected) = (&case["inputs"], &case["expected"]);
+        let json = serde_json::json!({
+            "proofPoints": proof["proofPoints"],
+            "extIss": expected["extIss"],
+            "header": expected["header"],
+            "addressSeed": expected["addressSeed"],
+        });
+        let mut input: ZkLoginInputsV2 = serde_json::from_value(json).unwrap();
+        input.init().unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(input.jwt_details.iss, expected["iss"], "{name}");
+        assert_eq!(input.jwt_details.kid, inputs["jwk"]["kid"], "{name}");
+
+        // The header is the decoded first part of the JWT.
+        let jwt = inputs["jwt"].as_str().unwrap();
+        let header_base64 = Base64UrlUnpadded::encode_string(input.header.as_bytes());
+        assert_eq!(header_base64, jwt.split('.').next().unwrap(), "{name}");
+
+        let eph_pubkey = Hex::decode(inputs["ephemeralPublicKey"].as_str().unwrap()).unwrap();
+        let modulus = Base64UrlUnpadded::decode_vec(inputs["jwk"]["n"].as_str().unwrap()).unwrap();
+        let max_epoch = inputs["maxEpoch"].as_str().unwrap().parse().unwrap();
+        let hash = input
+            .calculate_all_inputs_hash(&eph_pubkey, &modulus, max_epoch)
+            .unwrap();
+        assert_eq!(hash.to_string(), expected["publicInputsHash"], "{name}");
+    }
+}
+
+#[test]
+fn test_v2_header_checks() {
+    let parse = |header: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+        json["header"] = header.into();
+        let mut input: ZkLoginInputsV2 = serde_json::from_value(json).unwrap();
+        input.init()
+    };
+
+    // The circuit limit is 317 base64url characters, so the decoded header can have 237 bytes.
+    let padded = |len: usize| {
+        let header = r#"{"alg":"RS256","kid":"k","x":""}"#;
+        header.replace(
+            r#""x":"""#,
+            &format!(r#""x":"{}""#, "a".repeat(len - header.len())),
+        )
+    };
+    assert_eq!(
+        Base64UrlUnpadded::encode_string(padded(237).as_bytes()).len(),
+        316
+    );
+    assert!(parse(&padded(237)).is_ok());
+    assert_eq!(
+        Base64UrlUnpadded::encode_string(padded(238).as_bytes()).len(),
+        318
+    );
+    assert!(parse(&padded(238)).is_err());
+
+    // The header must be JSON with alg RS256.
+    assert!(parse("not json").is_err());
+    assert!(parse(r#"{"alg":"ES256","kid":"k"}"#).is_err());
 }
 
 /// Modulus of the jwt-tester key `sui-key-id-8192`.
