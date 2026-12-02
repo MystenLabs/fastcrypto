@@ -11,7 +11,7 @@ are the precise statements. `Proofs/` has the lemmas and `Generated/` the transl
 ## Theorems
 
 In `Theorems.lean`. For a set `S` of parties, `w(S)` and `w'(S)` are the sums of the original and
-reduced weights.
+reduced weights, and `W` and `W'` the sums over all parties.
 
 1. **`verify_reduction_sound`.** `verify_reduction` never panics, and if it accepts
    `(w', t', f')`, then `w'` has as many entries as `w`, `0 < f' < t'`, and for every `S`:
