@@ -6,6 +6,7 @@ extern crate criterion;
 
 mod zklogin_benches {
 
+    use ark_serialize::CanonicalSerialize;
     use ark_std::rand::rngs::StdRng;
     use ark_std::rand::SeedableRng;
     use criterion::{BatchSize, Criterion};
@@ -18,6 +19,7 @@ mod zklogin_benches {
     use fastcrypto_zkp::bn254::zk_login::ZkLoginInputs;
     use fastcrypto_zkp::bn254::zk_login::JWK;
     use fastcrypto_zkp::bn254::zk_login::{JwkId, OIDCProvider};
+    use fastcrypto_zkp::bn254::zk_login::{ZkLoginProof, ZkLoginProofV2};
     use fastcrypto_zkp::bn254::zk_login_api::{CircuitVersion, ZkLoginEnv};
     use imbl::hashmap::HashMap as ImHashMap;
 
@@ -68,7 +70,7 @@ mod zklogin_benches {
         // Benchmark the `as_arkworks` function called by `verify_zk_login`.
         let input_clone = input.clone();
         c.bench_function("verify_zk_login/as_arkworks", move |b| {
-            b.iter(|| input_clone.get_proof().as_arkworks().unwrap())
+            b.iter(|| input_clone.get_proof().unwrap())
         });
 
         // Benchmark `calculate_all_inputs_hash` with a warm modulus-hash cache.
@@ -103,7 +105,7 @@ mod zklogin_benches {
             .unwrap();
 
         // Benchmark the `verify_zk_login_proof_with_fixed_vk` function called by `verify_zk_login`.
-        let proof = input.get_proof().as_arkworks().unwrap();
+        let proof = input.get_proof().unwrap();
         c.bench_function(
             "verify_zk_login/verify_zk_login_proof_with_fixed_vk",
             move |b| {
@@ -152,11 +154,45 @@ mod zklogin_benches {
         });
     }
 
+    /// Compare the two ways to decode a V2 proof into arkworks points.
+    /// The decimal path checks the points during `as_arkworks`.
+    /// The compressed path does no subgroup check. Verification does that check.
+    fn decode_v2_proof(c: &mut Criterion) {
+        // The proof from the dev V2 prover response in the unit tests.
+        let decimal: ZkLoginProof = serde_json::from_str(r#"{"a":["3672349573138177599136904591772136128615295541414131525892912980311258613017","5467361857313536954177754187819314022656953804432145065103436331598939779249","1"],"b":[["3621969240695771382761921829801197197415465177139332043220269132643989232448","5424528374566235872088110579249089143759049625077902960702667499406875490381"],["6994112895913652805541628232059927104007885466568574872314282220414329649022","12013973278309517198105543956882880226502234878355137608655172590538533080238"],["1","0"]],"c":["6723038257690032669372610946335699590412556043141499607227581732061744475653","18277134152597580402304962298141919281459611366933030893849925862357869941859","1"]}"#).unwrap();
+        let decimal_bcs = bcs::to_bytes(&decimal).unwrap();
+        let mut bytes = [0u8; 128];
+        decimal
+            .as_arkworks()
+            .unwrap()
+            .serialize_compressed(&mut bytes[..])
+            .unwrap();
+        let compressed = ZkLoginProofV2::from_bytes(&bytes).unwrap();
+        let compressed_bcs = bcs::to_bytes(&compressed).unwrap();
+        println!(
+            "V2 proof BCS size: decimal {} bytes, compressed {} bytes",
+            decimal_bcs.len(),
+            compressed_bcs.len()
+        );
+
+        c.bench_function("decode_v2_proof/decimal", move |b| {
+            b.iter(|| {
+                bcs::from_bytes::<ZkLoginProof>(&decimal_bcs)
+                    .unwrap()
+                    .as_arkworks()
+                    .unwrap()
+            })
+        });
+        c.bench_function("decode_v2_proof/compressed", move |b| {
+            b.iter(|| bcs::from_bytes::<ZkLoginProofV2>(&compressed_bcs).unwrap())
+        });
+    }
+
     criterion_group! {
         name = zklogin_benches;
         config = Criterion::default();
         // TODO: Add a V2 benchmark after the updated proof and verifying key are available.
-        targets = verify_zk_login,
+        targets = verify_zk_login, decode_v2_proof,
     }
 }
 

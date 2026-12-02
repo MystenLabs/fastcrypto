@@ -6,7 +6,7 @@ use std::str::FromStr;
 use ark_snark::SNARK;
 use fastcrypto::rsa::{Base64UrlUnpadded, Encoding};
 
-use super::zk_login::{JwkId, VersionedZkLoginInputs, ZkLoginInputs, ZkLoginProof, JWK};
+use super::zk_login::{JwkId, VersionedZkLoginInputs, ZkLoginInputs, JWK};
 use crate::bn254::utils::{gen_address_seed_with_salt_hash, get_zk_login_address};
 use crate::zk_login_utils::{
     g1_affine_from_str_projective, g2_affine_from_str_projective, Bn254FqElement, Bn254FrElement,
@@ -468,7 +468,7 @@ pub fn verify_zk_login(
     verify_zk_login_with_version(
         input.get_iss(),
         input.get_kid(),
-        input.get_proof(),
+        &input.get_proof()?,
         all_jwk,
         env,
         CircuitVersion::V1,
@@ -490,7 +490,7 @@ pub fn verify_zk_login_extended(
             verify_zk_login_with_version(
                 &iss,
                 &kid,
-                input.get_proof(),
+                &input.get_proof()?,
                 all_jwk,
                 env,
                 CircuitVersion::V2,
@@ -503,7 +503,7 @@ pub fn verify_zk_login_extended(
 fn verify_zk_login_with_version(
     iss: &str,
     kid: &str,
-    proof: &ZkLoginProof,
+    proof: &Proof<Bn254>,
     all_jwk: &ImHashMap<JwkId, JWK>,
     env: &ZkLoginEnv,
     version: CircuitVersion,
@@ -518,9 +518,8 @@ fn verify_zk_login_with_version(
         FastCryptoError::GeneralError("Invalid Base64 encoded jwk modulus".to_string())
     })?;
 
-    let proof = proof.as_arkworks()?;
     let all_inputs_hash = calculate_inputs_hash(&modulus)?;
-    match verify_zk_login_proof_with_fixed_vk(env, &proof, &[all_inputs_hash], version) {
+    match verify_zk_login_proof_with_fixed_vk(env, proof, &[all_inputs_hash], version) {
         Ok(true) => Ok(()),
         Ok(false) | Err(_) => Err(FastCryptoError::GeneralError(
             "Groth16 proof verify failed".to_string(),

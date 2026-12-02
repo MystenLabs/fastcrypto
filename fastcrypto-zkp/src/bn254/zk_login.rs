@@ -1,6 +1,7 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+use fastcrypto::rsa::{Base64UrlUnpadded, Encoding};
 use fastcrypto::{error::FastCryptoResult, jwt_utils::JWTHeader};
 use reqwest::Client;
 use serde_json::Value;
@@ -28,6 +29,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_with::{DeserializeAs, IfIsHumanReadable, Same, SerializeAs};
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::collections::HashMap;
 use std::error::Error;
@@ -525,11 +527,10 @@ pub struct Claim {
     index_mod_4: u8,
 }
 
-/// A struct of parsed JWT details, consists of kid, header, iss.
+/// A struct of parsed JWT details, consists of kid and iss.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct JWTDetails {
     kid: String,
-    header: String,
     iss: String,
 }
 
@@ -537,14 +538,9 @@ impl JWTDetails {
     /// Read in the Claim and header string. Parse and validate kid, header, iss as JWT details.
     pub fn new(header_base64: &str, claim: &Claim) -> Result<Self, FastCryptoError> {
         let ext_claim = decode_base64_url(&claim.value, &claim.index_mod_4)?;
-        Self::from_header_and_iss(header_base64, verify_extended_claim(&ext_claim, ISS)?)
-    }
-
-    fn from_header_and_iss(header_base64: &str, iss: String) -> Result<Self, FastCryptoError> {
-        let header = JWTHeader::new(header_base64)?;
+        let iss = verify_extended_claim(&ext_claim, ISS)?;
         Ok(JWTDetails {
-            kid: header.kid,
-            header: header_base64.to_string(),
+            kid: JWTHeader::new(header_base64)?.kid,
             iss,
         })
     }
@@ -613,9 +609,9 @@ impl ZkLoginInputs {
         &self.jwt_details.iss
     }
 
-    /// Get the zk login proof.
-    pub fn get_proof(&self) -> &ZkLoginProof {
-        &self.proof_points
+    /// Get the proof after the point checks.
+    pub fn get_proof(&self) -> FastCryptoResult<Proof<Bn254>> {
+        self.proof_points.as_arkworks()
     }
 
     /// Get the address seed string.
@@ -667,9 +663,12 @@ pub type AddressSeed = [u8; 32];
 #[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZkLoginInputsV2 {
-    proof_points: ZkLoginProof,
+    /// A 128-byte compressed proof, represented in JSON as "0x" followed by 256 hex characters.
+    #[schemars(with = "String")]
+    proof_points: ZkLoginProofV2,
     ext_iss: String,
-    header_base64: String,
+    /// The decoded JWT header (JSON text). The circuit hashes its base64url form.
+    header: String,
     /// A 32-byte seed, represented in JSON as "0x" followed by 64 hex characters.
     #[serde_as(as = "serde_with::IfIsHumanReadable<fastcrypto::encoding::Hex>")]
     #[schemars(with = "String")]
@@ -685,14 +684,24 @@ impl ZkLoginInputsV2 {
         Ok(self.clone())
     }
 
+    /// The length of the header as unpadded base64url.
+    fn header_base64_len(&self) -> usize {
+        Base64UrlUnpadded::encoded_len(self.header.as_bytes())
+    }
+
     pub(super) fn validated_iss_and_kid(&self) -> Result<(String, String), FastCryptoError> {
         let jwt_details = self.parse_jwt_details()?;
         Ok((jwt_details.iss, jwt_details.kid))
     }
 
-    /// Get the proof.
-    pub(super) fn get_proof(&self) -> &ZkLoginProof {
-        &self.proof_points
+    /// Get the proof after the subgroup check.
+    /// G1 has cofactor 1. Thus, only the G2 point `b` needs the check.
+    pub fn get_proof(&self) -> FastCryptoResult<Proof<Bn254>> {
+        let proof = &self.proof_points.0;
+        if !proof.b.is_in_correct_subgroup_assuming_on_curve() {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        Ok(proof.clone())
     }
 
     /// Calculate the V2 circuit's single public input.
@@ -716,10 +725,14 @@ impl ZkLoginInputsV2 {
         {
             return Err(FastCryptoError::InvalidInput);
         }
-        if self.header_base64.len() > usize::from(config.max_header_len_b64) {
+        if self.header_base64_len() > usize::from(config.max_header_len_b64) {
             return Err(FastCryptoError::GeneralError("Header too long".to_string()));
         }
-        JWTDetails::from_header_and_iss(&self.header_base64, parse_v2_ext_iss(&self.ext_iss)?)
+        let iss = parse_v2_ext_iss(&self.ext_iss)?;
+        Ok(JWTDetails {
+            kid: JWTHeader::from_json(self.header.as_bytes())?.kid,
+            iss,
+        })
     }
 
     fn encode_public_inputs_transcript(
@@ -732,7 +745,7 @@ impl ZkLoginInputsV2 {
         if self.ext_iss.is_empty() || !self.ext_iss.is_ascii() {
             return Err(FastCryptoError::InvalidInput);
         }
-        if self.header_base64.len() > usize::from(config.max_header_len_b64) {
+        if self.header_base64_len() > usize::from(config.max_header_len_b64) {
             return Err(FastCryptoError::GeneralError("Header too long".to_string()));
         }
         let max_modulus_len = usize::from(config.max_rsa_bits / 8);
@@ -751,7 +764,8 @@ impl ZkLoginInputsV2 {
         )?;
         append_length_prefixed_padded_bytes(
             &mut transcript,
-            self.header_base64.as_bytes(),
+            // The circuit hashes the header as unpadded base64url.
+            Base64UrlUnpadded::encode_string(self.header.as_bytes()).as_bytes(),
             usize::from(config.max_header_len_b64),
         )?;
         append_fixed_width_be(&mut transcript, modulus, max_modulus_len)?;
@@ -812,6 +826,57 @@ impl ZkLoginProof {
             b: g2_affine_from_str_projective(&self.b)?,
             c: g1_affine_from_str_projective(&self.c)?,
         })
+    }
+}
+
+/// A V2 Groth16 proof in the 128-byte arkworks compressed form.
+/// JSON uses "0x" followed by 256 hex characters. BCS uses the bytes, with no length prefix.
+/// As in V1, decoding does only cheap checks. Verification does the subgroup check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZkLoginProofV2(Proof<Bn254>);
+
+impl ZkLoginProofV2 {
+    /// The length of a compressed BN254 Groth16 proof: G1 (32) + G2 (64) + G1 (32).
+    pub const BYTE_LENGTH: usize = 128;
+
+    /// Decode the arkworks compressed form.
+    /// Reject a point that is not on the curve. Do not do the subgroup check.
+    /// Reject a non-canonical encoding. Each proof must have only one byte form.
+    pub fn from_bytes(bytes: &[u8; Self::BYTE_LENGTH]) -> FastCryptoResult<Self> {
+        // Decompression computes y from x. Thus, each point is on its curve.
+        let proof = Proof::<Bn254>::deserialize_compressed_unchecked(&bytes[..])
+            .map_err(|_| FastCryptoError::InvalidInput)?;
+        let proof = ZkLoginProofV2(proof);
+        if proof.to_bytes() != *bytes {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        Ok(proof)
+    }
+
+    /// Encode the proof in the arkworks compressed form.
+    pub fn to_bytes(&self) -> [u8; Self::BYTE_LENGTH] {
+        let mut bytes = [0u8; Self::BYTE_LENGTH];
+        self.0
+            .serialize_compressed(&mut bytes[..])
+            .expect("A compressed proof is 128 bytes");
+        bytes
+    }
+}
+
+/// Hex in JSON. Fixed-length bytes in BCS.
+type ProofBytesAs =
+    IfIsHumanReadable<fastcrypto::encoding::Hex, [Same; ZkLoginProofV2::BYTE_LENGTH]>;
+
+impl Serialize for ZkLoginProofV2 {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ProofBytesAs::serialize_as(&self.to_bytes(), serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ZkLoginProofV2 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes: [u8; Self::BYTE_LENGTH] = ProofBytesAs::deserialize_as(deserializer)?;
+        Self::from_bytes(&bytes).map_err(serde::de::Error::custom)
     }
 }
 
