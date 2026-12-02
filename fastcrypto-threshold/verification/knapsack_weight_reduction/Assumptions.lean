@@ -15,7 +15,7 @@ namespace WeightReductionProofs
 /-- For every `s` of type `&str`, `s.to_string()` returns a `String`. Nothing is assumed about
 that `String`. -/
 def ToStringReturns : Prop :=
-  ∀ s : Str, alloc.string.ToString.Blanket.to_string Str.Insts.CoreFmtDisplay s ⦃ _ => True ⦄
+  ∀ s : Str, ∃ r, alloc.string.ToString.Blanket.to_string Str.Insts.CoreFmtDisplay s = ok r
 
 /-- `cmp` is a total order on `xs`: on every pair of elements of `xs`, it returns without changing
 its state, `cmp(b, a)` is the reverse of `cmp(a, b)`, and `cmp(a, b) != Greater` and

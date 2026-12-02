@@ -40,3 +40,7 @@ jobs:
       theorems: >-
         WeightReductionProofs.verify_reduction_sound
         WeightReductionProofs.reduce_weights_passes_verify
+      axioms: >-
+        Str.Insts.CoreFmtDisplay.fmt
+        alloc.string.ToString.Blanket.to_string
+        alloc.slice.Slice.sort_by

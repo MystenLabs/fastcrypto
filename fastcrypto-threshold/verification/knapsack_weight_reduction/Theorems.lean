@@ -36,7 +36,7 @@ theorem verify_reduction_sound (hts : ToStringReturns)
         (w ≥ t + f + delta → w' ≥ t' + f') ∧
         (w ≤ f → w' ≤ f') ∧
         (w ≥ t + delta → w' ≥ t') ⦄ := by
-  apply WP.spec_mono (verify_reduction_spec hts weights t f delta
+  apply WP.spec_mono (verify_reduction_spec (toStringSpec_of hts) weights t f delta
     ⟨weights', t', f'⟩)
   intro res h hok S
   have := h hok (fun i => decide (i ∈ S))
@@ -52,7 +52,7 @@ theorem reduce_weights_passes_verify (hts : ToStringReturns) (hsort : SortByPerm
     reduce_weights weights t f delta total_weight_lower_bound ⦃ res =>
       ∀ reduction, res = .Ok reduction →
         verify_reduction weights t f delta reduction = ok (.Ok ()) ⦄ := by
-  refine reduce_weights_spec hts (fun reduced weights s h => ?_) _ _ _ _ _
+  refine reduce_weights_spec (toStringSpec_of hts) (fun reduced weights s h => ?_) _ _ _ _ _
   obtain ⟨s', h1, h2⟩ := hsort
     greedy_reject.closure.Insts.CoreOpsFunctionFnMutPairShared2UsizeShared3UsizeOrdering s
     ((reduced, weights) : greedy_reject.closure)
