@@ -51,3 +51,11 @@ jobs:
         MerkleProofs.non_inclusion_sound
         MerkleProofs.non_inclusion_complete
         MerkleProofs.non_inclusion_no_panic
+      axioms: >-
+        alloc.fmt.format
+        alloc.string.ToString.Blanket.to_string
+        bcs.error.Error
+        bcs.ser.to_bytes
+        core.hint.must_use
+        core.slice.Slice.partition_point
+        Str.Insts.CoreFmtDisplay.fmt
