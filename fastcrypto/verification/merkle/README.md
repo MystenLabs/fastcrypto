@@ -68,4 +68,6 @@ In `Assumptions.lean`; each theorem takes the ones it needs:
 | `fix_aeneas_output.py` | Patches the Aeneas output. Called by `extract.sh`. |
 
 The workflow `Merkle Lean Proof` (with `lean-proof.yml`) runs `extract.sh`, fails if `Generated/`
-is out of date, builds the proofs, and fails if a proof uses `sorry` or an axiom report is absent.
+is out of date, builds the proofs, and fails if an axiom report is absent or lists an axiom other
+than Lean's three and the functions listed in `merkle-proof.yml` that the translation leaves
+undefined (a `sorry` shows up as the axiom `sorryAx`).
