@@ -43,6 +43,12 @@ macro "vr_tac" : tactic => `(tactic| first
 abbrev ToStringSpec : Prop :=
   ∀ s : Str, alloc.string.ToString.Blanket.to_string Str.Insts.CoreFmtDisplay s ⦃ _ => True ⦄
 
+lemma toStringSpec_of
+    (h : ∀ s : Str, ∃ r, alloc.string.ToString.Blanket.to_string Str.Insts.CoreFmtDisplay s = ok r) :
+    ToStringSpec := fun s => by
+  obtain ⟨r, hr⟩ := h s
+  rw [hr]; simp
+
 @[simp, scalar_tac_simps]
 lemma MAX_PARTIES_val : MAX_PARTIES.val = 1000 := by
   simp [MAX_PARTIES]

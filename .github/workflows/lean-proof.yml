@@ -11,8 +11,9 @@ name: Lean Proof
 #    Rust toolchain it needs and the Lean toolchain.
 # 2. Run the module's `extract.sh`, and fail if `Generated/` changes: the committed translation
 #    must be what the current Rust code gives.
-# 3. Build the Lean project in `proof_dir`, and fail if a proof uses `sorry` or a theorem's axiom
-#    report is absent.
+# 3. Build the Lean project in `proof_dir`, and fail if a theorem's `#print axioms` report is
+#    absent or lists an axiom that is not allowed: Lean's `propext`, `Classical.choice` and
+#    `Quot.sound`, and the module's `axioms`. A `sorry` shows up as the axiom `sorryAx`.
 #
 # When the job fails:
 # - `Generated/` changed: run `extract.sh` locally and commit the result, then fix the proofs if
@@ -35,6 +36,12 @@ on:
         type: string
       theorems:
         description: The full names of the theorems whose `#print axioms` reports must be present.
+        required: true
+        type: string
+      axioms:
+        description: >-
+          The axioms the theorems may depend on besides `propext`, `Classical.choice` and
+          `Quot.sound`: the functions that the translation leaves undefined.
         required: true
         type: string
 
@@ -115,19 +122,29 @@ jobs:
           lake build 2>&1 | tee "$RUNNER_TEMP/lake-build.log"
 
       - name: Check the axiom reports
-        # Each theorem in `inputs.theorems` must have a `#print axioms` report in the build log.
+        # Each theorem in `inputs.theorems` must have a `#print axioms` report in the build log, and
+        # every axiom in the reports must be allowed.
         env:
           THEOREMS: ${{ inputs.theorems }}
+          AXIOMS: ${{ inputs.axioms }}
         run: |
           set -euo pipefail
-          log="$RUNNER_TEMP/lake-build.log"
-          if grep -q -e "sorryAx" -e "declaration uses 'sorry'" "$log"; then
-            echo "::error::A proof uses sorry."
-            exit 1
-          fi
-          for theorem in $THEOREMS; do
-            if ! grep -q "'$theorem' depends on axioms" "$log"; then
-              echo "::error::The axiom report of $theorem is absent."
-              exit 1
-            fi
-          done
+          python3 - "$RUNNER_TEMP/lake-build.log" <<'EOF'
+          import os, re, sys
+          log = open(sys.argv[1]).read()
+          allowed = {"propext", "Classical.choice", "Quot.sound"} | set(os.environ["AXIOMS"].split())
+          reports = {name: [a.strip() for a in axioms.split(",") if a.strip()]
+                     for name, axioms in re.findall(r"'(\S+)' depends on axioms: \[([^\]]*)\]", log)}
+          reports.update({name: [] for name in re.findall(r"'(\S+)' does not depend on any axioms", log)})
+          failed = False
+          for theorem in os.environ["THEOREMS"].split():
+              if theorem not in reports:
+                  print(f"::error::The axiom report of {theorem} is absent.")
+                  failed = True
+                  continue
+              for axiom in reports[theorem]:
+                  if axiom not in allowed:
+                      print(f"::error::{theorem} depends on the axiom {axiom}, which is not allowed.")
+                      failed = True
+          sys.exit(1 if failed else 0)
+          EOF

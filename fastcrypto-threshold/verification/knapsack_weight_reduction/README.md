@@ -47,5 +47,6 @@ In `Assumptions.lean`:
 | `extract.sh` | Regenerates `Generated/`: get `charon` and `aeneas` from the Aeneas release it names and run `CHARON=... AENEAS=... ./extract.sh`. |
 
 The workflow `Weight Reduction Lean Proof` (with `lean-proof.yml`) runs `extract.sh`, fails if
-`Generated/` is out of date, builds the proofs, and fails if a proof uses `sorry` or an axiom
-report is absent.
+`Generated/` is out of date, builds the proofs, and fails if an axiom report is absent or lists an
+axiom other than Lean's three and the undefined `fmt`, `to_string` and `sort_by` (a `sorry` shows
+up as the axiom `sorryAx`).
