@@ -68,8 +68,9 @@ parties. -/
 lemma verify_reduction_spec (hts : ToStringSpec) (weights : Slice U16) (t f delta : U16)
     (reduction : ReducedWeights) :
     verify_reduction weights t f delta reduction ⦃ r =>
-      r = .Ok () → ∀ s, ReductionPropertiesHold weights.val t.val f.val delta.val
-        reduction.weights.val reduction.t.val reduction.f.val s ⦄ := by
+      r = .Ok () → reduction.weights.length = weights.length ∧ 0 < reduction.f.val ∧
+        reduction.f.val < reduction.t.val ∧ ∀ s, ReductionPropertiesHold weights.val t.val f.val
+        delta.val reduction.weights.val reduction.t.val reduction.f.val s ⦄ := by
   unfold verify_reduction
   unfold ToStringSpec at hts
   -- `step*` goes through every branch. The early returns are discharged automatically, and
@@ -78,7 +79,7 @@ lemma verify_reduction_spec (hts : ToStringSpec) (weights : Slice U16) (t f delt
   all_goals try vr_tac
   -- What is left is the success case: every check passed. Collect the facts and apply
   -- `properties_of_checks`.
-  intro _ s
+  intro _
   simp only [deref_val, deref_length] at *
   have hlen : reduction.weights.length = weights.length := by
     have h := ‹¬(weights.len != reduction.weights.len) = true›
@@ -88,6 +89,7 @@ lemma verify_reduction_spec (hts : ToStringSpec) (weights : Slice U16) (t f delt
   have htbl_len :
       min_original_weight_map.length = total reduction.weights.val weights.length + 1 := by
     rw [min_original_weight_map_post, hRT]
+  refine ⟨hlen, by scalar_tac, by scalar_tac, fun s => ?_⟩
   refine properties_of_checks weights.val reduction.weights.val t.val f.val delta.val
     reduction.t.val reduction.f.val (by scalar_tac) (by scalar_tac)
     (fun u => min_original_weight_map.val[u]!.val)

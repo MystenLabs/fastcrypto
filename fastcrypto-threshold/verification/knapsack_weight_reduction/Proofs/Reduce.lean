@@ -67,7 +67,7 @@ lemma any_above_loop_spec (values : Slice U16) (bound : U16) (iter : core.slice.
     (hs : iter.slice = values) (hi : iter.i ≤ values.length)
     (hbelow : ∀ j < iter.i, values.val[j]!.val ≤ bound.val) :
     any_above_loop iter bound ⦃ b =>
-      b = false → ∀ j < values.length, values.val[j]!.val ≤ bound.val ⦄ := by
+      b = false ↔ ∀ j < values.length, values.val[j]!.val ≤ bound.val ⦄ := by
   unfold any_above_loop
   apply loop.spec_decr_nat
     (measure := fun (it : core.slice.iter.Iter U16) => values.length - it.i)
@@ -80,7 +80,11 @@ lemma any_above_loop_spec (values : Slice U16) (bound : U16) (iter : core.slice.
     · obtain ⟨rfl, hi1⟩ := ho
       simp only
       split
-      · simp [WP.spec_ok]
+      · rename_i hgt
+        simp only [WP.spec_ok]
+        refine ⟨fun h => absurd h (by simp), fun h => ?_⟩
+        have := h it.i (by scalar_tac)
+        subst hs; scalar_tac
       · rename_i hle
         simp only [WP.spec_ok]
         refine ⟨by rw [hs1, hs], by scalar_tac, fun j hj => ?_, by scalar_tac⟩
@@ -89,14 +93,13 @@ lemma any_above_loop_spec (values : Slice U16) (bound : U16) (iter : core.slice.
         · exact hbelow j (by omega)
     · obtain ⟨rfl, hi1⟩ := ho
       simp only [WP.spec_ok]
-      intro _ j hj
-      exact hbelow j (by subst hs; scalar_tac)
+      exact ⟨fun _ j hj => hbelow j (by subst hs; scalar_tac), fun _ => trivial⟩
   · exact ⟨hs, hi, hbelow⟩
 
 @[step]
 lemma any_above_spec (values : Slice U16) (bound : U16) :
     any_above values bound ⦃ b =>
-      b = false → ∀ j < values.length, values.val[j]!.val ≤ bound.val ⦄ := by
+      b = false ↔ ∀ j < values.length, values.val[j]!.val ≤ bound.val ⦄ := by
   unfold any_above
   step*
 
@@ -504,10 +507,12 @@ lemma sweep_loop1_loop3_spec (weights : Slice U16) (offset : U64) (reduced : all
   · exact ⟨hend, hi⟩
 
 /-- What `sweep` returns: a candidate that `check_candidate` accepted, so that it passes
-`verify_reduction`, with as many weights as `weights` and a total of at most `best_total`. -/
-def SweepResult (weights : Slice U16) (t f delta : U16) (best_total : U32)
+`verify_reduction`, with as many weights as `weights` and a total between `lower_bound` and
+`best_total`. -/
+def SweepResult (weights : Slice U16) (t f delta lower_bound : U16) (best_total : U32)
     (o : Option ReducedWeights) : Prop :=
   ∀ c, o = some c → Passes weights t f delta c ∧ c.weights.length = weights.length ∧
+    lower_bound.val ≤ total c.weights.val weights.length ∧
     total c.weights.val weights.length ≤ best_total.val
 
 @[step]
@@ -518,7 +523,7 @@ lemma sweep_loop1_spec (hts : ToStringSpec) (hsort : GreedySortSpec) (weights : 
     (ht : 1 ≤ t.val) (hf : 1 ≤ f.val) (hft : f.val < t.val)
     (htf : t.val + 2 * f.val ≤ w_total.val) (htfd : t.val + f.val + delta.val ≤ w_total.val) :
     sweep_loop1 weights w_total t f delta lower_bound offset best_total d ⦃ o =>
-      SweepResult weights t f delta best_total o ⦄ := by
+      SweepResult weights t f delta lower_bound best_total o ⦄ := by
   unfold sweep_loop1
   apply loop.spec_decr_nat (measure := fun (d : U32) => d.val) (inv := fun _ => True)
   · intro d _
@@ -535,10 +540,11 @@ lemma sweep_loop1_spec (hts : ToStringSpec) (hsort : GreedySortSpec) (weights : 
       simp only [deref_val, deref_length] at reduced_total_post
       refine (WP.spec_ok (done (some ({ weights := reduced1, t := tp, f := fp } :
         ReducedWeights)) : ControlFlow U32 (Option ReducedWeights))).mpr ?_
-      show SweepResult weights t f delta best_total _
+      show SweepResult weights t f delta lower_bound best_total _
       simp only [SweepResult, Option.some.injEq]
       rintro c rfl
-      exact ⟨hp, reduced1_post, by rw [← reduced1_post]; scalar_tac⟩
+      exact ⟨hp, reduced1_post, by rw [← reduced1_post]; scalar_tac,
+        by rw [← reduced1_post]; scalar_tac⟩
   · trivial
 
 @[step]
@@ -550,7 +556,7 @@ lemma sweep_spec (hts : ToStringSpec) (hsort : GreedySortSpec) (weights : Slice 
     (htf : t.val + 2 * f.val ≤ w_total.val) (htfd : t.val + f.val + delta.val ≤ w_total.val)
     (hne : 0 < weights.length) :
     sweep weights w_total t f delta lower_bound offset best_total ⦃ o =>
-      SweepResult weights t f delta best_total o ⦄ := by
+      SweepResult weights t f delta lower_bound best_total o ⦄ := by
   unfold sweep
   step*
   have : i.val / i1.val ≤ i.val := Nat.div_le_self _ _
@@ -615,10 +621,10 @@ lemma identity_passes (hts : ToStringSpec) (weights : Slice U16) (t f delta : U1
     (by dsimp only; omega) g2 (by dsimp only; omega) (by dsimp only; omega)
 
 /-- The invariant of the loop over rounding offsets: `best` passes `verify_reduction`, and has as
-many weights as `weights` and a total of at most `W`. -/
-def BestInv (weights : Slice U16) (t f delta : U16) (W : ℕ) (best : ReducedWeights) : Prop :=
+many weights as `weights` and a total between `lb` and `W`. -/
+def BestInv (weights : Slice U16) (t f delta lb : U16) (W : ℕ) (best : ReducedWeights) : Prop :=
   Passes weights t f delta best ∧ best.weights.length = weights.length ∧
-    total best.weights.val weights.length ≤ W
+    lb.val ≤ total best.weights.val weights.length ∧ total best.weights.val weights.length ≤ W
 
 @[step]
 lemma reduce_weights_loop_spec (hts : ToStringSpec) (hsort : GreedySortSpec)
@@ -629,17 +635,17 @@ lemma reduce_weights_loop_spec (hts : ToStringSpec) (hsort : GreedySortSpec)
     (ht : 1 ≤ t.val) (hf : 1 ≤ f.val) (hft : f.val < t.val)
     (htf : t.val + 2 * f.val ≤ w_total.val) (htfd : t.val + f.val + delta.val ≤ w_total.val)
     (hend : iter.iter.end.val = 100) (hstep : iter.step_by.val = 10)
-    (hstart : iter.iter.start.val ≤ 100) (hbest : BestInv weights t f delta w_total.val best)
+    (hstart : iter.iter.start.val ≤ 100) (hbest : BestInv weights t f delta lb w_total.val best)
     (hne : 0 < weights.length) :
     reduce_weights_loop iter weights t f delta lb w_total best ⦃ r =>
-      BestInv weights t f delta w_total.val r ⦄ := by
+      BestInv weights t f delta lb w_total.val r ⦄ := by
   unfold reduce_weights_loop
   apply loop.spec_decr_nat
     (measure := fun (x : core.iter.adapters.step_by.StepBy (core.ops.range.Range U64) ×
       ReducedWeights) => 100 - x.1.iter.start.val)
     (inv := fun (x : core.iter.adapters.step_by.StepBy (core.ops.range.Range U64) ×
       ReducedWeights) => x.1.iter.end.val = 100 ∧ x.1.step_by.val = 10 ∧
-      x.1.iter.start.val ≤ 100 ∧ BestInv weights t f delta w_total.val x.2)
+      x.1.iter.start.val ≤ 100 ∧ BestInv weights t f delta lb w_total.val x.2)
   · rintro ⟨it, best⟩ ⟨hend, hstep, hstart, hbest⟩
     unfold reduce_weights_loop.body
     simp only at hend hstep hstart hbest ⊢
@@ -647,7 +653,7 @@ lemma reduce_weights_loop_spec (hts : ToStringSpec) (hsort : GreedySortSpec)
       core.iter.adapters.step_by.IteratorStepBy.next_Range_U64_spec
     split_ifs at ho with hlt
     · obtain ⟨rfl, hstart1⟩ := ho
-      obtain ⟨hp, hl, htot⟩ := hbest
+      obtain ⟨hp, hl, hlb, htot⟩ := hbest
       simp only
       step*
       · simp only [deref_val, deref_length] at *; scalar_tac
@@ -655,33 +661,54 @@ lemma reduce_weights_loop_spec (hts : ToStringSpec) (hsort : GreedySortSpec)
       · refine ⟨by rw [hend1]; exact hend, by rw [hstep1]; exact hstep, by scalar_tac, ?_,
           by scalar_tac⟩
         rcases best1_post with rfl | h
-        · exact ⟨hp, hl, htot⟩
-        · obtain ⟨hp', hl', htot'⟩ := candidate_post _ h
+        · exact ⟨hp, hl, hlb, htot⟩
+        · obtain ⟨hp', hl', hlb', htot'⟩ := candidate_post _ h
           simp only [deref_val, deref_length] at best_total_post
-          exact ⟨hp', hl', by rw [hl] at best_total_post; omega⟩
+          exact ⟨hp', hl', hlb', by rw [hl] at best_total_post; omega⟩
     · obtain ⟨rfl, hstart1⟩ := ho
       simp [WP.spec_ok, hbest]
   · exact ⟨hend, hstep, hstart, hbest⟩
 
-/-- For every input, `reduce_weights` returns, and every reduction it returns passes
-`verify_reduction`. -/
+/-- The input checks of `reduce_weights` pass. -/
+def ValidInputs (weights : Slice U16) (t f delta lb : U16) : Prop :=
+  let W := total weights.val weights.length
+  0 < weights.length ∧ weights.length ≤ 1000 ∧ (∀ j < weights.length, weights.val[j]!.val ≤ 10000) ∧
+    W ≤ 65535 ∧ 0 < f.val ∧ f.val < t.val ∧ t.val + 2 * f.val ≤ W ∧
+    t.val + f.val + delta.val ≤ W ∧ 0 < lb.val ∧ lb.val ≤ W
+
+/-- For every input, `reduce_weights` returns. Every reduction it returns passes
+`verify_reduction`, and has as many weights as `weights` and a total between `lb` and the total of
+`weights`. If the input checks pass, it returns a reduction. -/
 lemma reduce_weights_spec (hts : ToStringSpec) (hsort : GreedySortSpec) (weights : Slice U16)
     (t f delta lb : U16) :
     reduce_weights weights t f delta lb ⦃ r =>
-      ∀ b, r = .Ok b → Passes weights t f delta b ⦄ := by
+      (∀ b, r = .Ok b → BestInv weights t f delta lb (total weights.val weights.length) b) ∧
+      (ValidInputs weights t f delta lb → ∃ b, r = .Ok b) ⦄ := by
   unfold reduce_weights
   step*
   all_goals try vr_tac
-  · -- The loop starts from the original weights, which pass `verify_reduction`.
+  -- The early returns: an input check failed, so the inputs are not valid.
+  all_goals try (
+    refine ⟨fun _ h => (by cases h), fun hv => ?_⟩
+    exfalso
+    unfold ValidInputs at hv
+    obtain ⟨h0, hN, hmax, hW, hf, hft, htf, htfd, hlb0, hlb⟩ := hv
+    have := MAX_PARTIES_val
+    first
+      | scalar_tac
+      | (simp [U16.rMax] at *; scalar_tac)
+      | (simp_all; done)
+      | (have : b1 = false := b1_post.mpr fun j hj => by
+          have := hmax j hj; simp only [MAX_WEIGHT] at *; scalar_tac
+         simp_all))
+  case hbest =>
+    -- The loop starts from the original weights, which pass `verify_reduction`.
     have hv : v.val = weights.val := by rw [weights_post]; rfl
     have hlen : v.length = weights.length := by
       simp only [alloc.vec.Vec.length, Slice.length, hv]
     refine ⟨identity_passes hts weights t f delta v total_weight hv (by scalar_tac)
       total_weight_post (by vr_tac) (by scalar_tac) (by scalar_tac) (by scalar_tac)
-      (by scalar_tac) (by scalar_tac), hlen, ?_⟩
-    simp only [hv]; scalar_tac
-  · intro b h
-    simp only [core.result.Result.Ok.injEq] at h
-    exact h ▸ best_post.1
+      (by scalar_tac) (by scalar_tac), hlen, ?_, ?_⟩
+    all_goals simp only [hv]; scalar_tac
 
 end WeightReductionProofs

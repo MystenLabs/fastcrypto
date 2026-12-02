@@ -171,4 +171,33 @@ lemma wsum_eq_sum (ws : List U16) (S : Finset ℕ) (k : ℕ) :
       omega
     · simp [hk]
 
+/-- `total` of the first `k` weights is the sum of the first `k` weights. -/
+lemma total_eq_sum_take (ws : List U16) (k : ℕ) (hk : k ≤ ws.length) :
+    total ws k = ((ws.take k).map (·.val)).sum := by
+  induction k with
+  | zero => simp [total]
+  | succ k ih =>
+    have hk' : k < ws.length := by omega
+    rw [show total ws (k + 1) = total ws k + ws[k]!.val from rfl, ih (by omega), List.take_succ,
+      List.getElem?_eq_getElem hk']
+    simp [getElem!_pos, hk']
+
+/-- `total` of all weights is their sum. -/
+lemma total_eq_sum (ws : List U16) : total ws ws.length = (ws.map (·.val)).sum := by
+  rw [total_eq_sum_take ws ws.length le_rfl, List.take_length]
+
+/-- The `Finset` sum of the weights of a set `S` of parties `i < n` is `wsum` of `S`. -/
+lemma sum_fin_eq_wsum (ws : List U16) (n : ℕ) (S : Finset (Fin n)) (g : Fin n → ℕ)
+    (hg : ∀ i, g i = ws[i.val]!.val) :
+    ∑ i ∈ S, g i = wsum ws (fun i => decide (i ∈ S.map Fin.valEmbedding)) true n := by
+  rw [wsum_eq_sum]
+  have hS : (Finset.range n).filter (· ∈ S.map Fin.valEmbedding) = S.map Fin.valEmbedding := by
+    ext i
+    simp only [Finset.mem_filter, Finset.mem_range, Finset.mem_map, Fin.valEmbedding_apply]
+    constructor
+    · exact fun h => h.2
+    · rintro ⟨j, hj, rfl⟩; exact ⟨j.isLt, j, hj, rfl⟩
+  rw [hS, Finset.sum_map]
+  exact Finset.sum_congr rfl fun i _ => hg i
+
 end WeightReductionProofs
