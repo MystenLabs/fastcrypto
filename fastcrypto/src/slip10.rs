@@ -62,6 +62,9 @@ impl Slip10Node {
 
     /// The hardened child at `index`: `HMAC-SHA512(chain code, 0x00 || secret || ser32(index))`,
     /// where the zero byte pads the secret to the length of a serialized private key.
+    ///
+    /// The child is always hardened: the hardened bit is set whether or not `index` has it,
+    /// so `index` and `index | 2^31` give the same child.
     fn hardened_child(&self, index: u32) -> Self {
         let index = index | HARDENED_OFFSET;
         Self::from_hmac(
