@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `fastcrypto/src/groups/multiplier/integer_utils.rs`."><title>integer_utils.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="fastcrypto" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.0 (0ef1bc386 2026-11-09)" data-channel="1.100.0" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../src-files.js"></script><script defer src="../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">fastcrypto/groups/multiplier/</div>integer_utils.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="comment">// Copyright (c) 2022, Mysten Labs, Inc.
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `fastcrypto/src/groups/multiplier/integer_utils.rs`."><title>integer_utils.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../../../" data-static-root-path="../../../../static.files/" data-current-crate="fastcrypto" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../../../static.files/storage-41dd4d93.js"></script><script defer src="../../../../static.files/src-script-813739b1.js"></script><script defer src="../../../../src-files.js"></script><script defer src="../../../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">fastcrypto/groups/multiplier/</div>integer_utils.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="comment">// Copyright (c) 2022, Mysten Labs, Inc.
 <a href=#2 id=2 data-nosnippet>2</a>// SPDX-License-Identifier: Apache-2.0
 <a href=#3 id=3 data-nosnippet>3</a>
 <a href=#4 id=4 data-nosnippet>4</a></span><span class="kw">use </span><span class="kw">crate</span>::groups::multiplier::ToLittleEndianBytes;
@@ -175,7 +175,7 @@
 <a href=#175 id=175 data-nosnippet>175</a>    }
 <a href=#176 id=176 data-nosnippet>176</a>
 <a href=#177 id=177 data-nosnippet>177</a>    <span class="attr">#[test]
-<a href=#178 id=178 data-nosnippet>178</a>    </span><span class="kw">fn </span>test_bits_form_bytes() {
+<a href=#178 id=178 data-nosnippet>178</a>    </span><span class="kw">fn </span>test_bits_from_bytes() {
 <a href=#179 id=179 data-nosnippet>179</a>        <span class="kw">let </span>bytes = [<span class="number">0b00000001</span>, <span class="number">0b00000011</span>, <span class="number">0b10000001</span>];
 <a href=#180 id=180 data-nosnippet>180</a>        <span class="macro">assert_eq!</span>(<span class="number">0</span>, get_bits_from_bytes(<span class="kw-2">&amp;</span>bytes, <span class="number">0</span>, <span class="number">0</span>));
 <a href=#181 id=181 data-nosnippet>181</a>        <span class="macro">assert_eq!</span>(<span class="number">1</span>, get_bits_from_bytes(<span class="kw-2">&amp;</span>bytes, <span class="number">0</span>, <span class="number">1</span>));
@@ -186,16 +186,80 @@
 <a href=#186 id=186 data-nosnippet>186</a>    }
 <a href=#187 id=187 data-nosnippet>187</a>
 <a href=#188 id=188 data-nosnippet>188</a>    <span class="attr">#[test]
-<a href=#189 id=189 data-nosnippet>189</a>    </span><span class="kw">fn </span>test_is_power_of_two() {
-<a href=#190 id=190 data-nosnippet>190</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">0</span>));
-<a href=#191 id=191 data-nosnippet>191</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">1</span>));
-<a href=#192 id=192 data-nosnippet>192</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">2</span>));
-<a href=#193 id=193 data-nosnippet>193</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">3</span>));
-<a href=#194 id=194 data-nosnippet>194</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">4</span>));
-<a href=#195 id=195 data-nosnippet>195</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">511</span>));
-<a href=#196 id=196 data-nosnippet>196</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">512</span>));
-<a href=#197 id=197 data-nosnippet>197</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">513</span>));
-<a href=#198 id=198 data-nosnippet>198</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">4096</span>));
-<a href=#199 id=199 data-nosnippet>199</a>    }
-<a href=#200 id=200 data-nosnippet>200</a>}
+<a href=#189 id=189 data-nosnippet>189</a>    #[should_panic(expected = <span class="string">"start &lt;= end &amp;&amp; start &lt; 8 * bytes.len()"</span>)]
+<a href=#190 id=190 data-nosnippet>190</a>    </span><span class="kw">fn </span>test_bits_from_bytes_panics_if_start_is_after_end() {
+<a href=#191 id=191 data-nosnippet>191</a>        get_bits_from_bytes(<span class="kw-2">&amp;</span>[<span class="number">0xff</span>], <span class="number">1</span>, <span class="number">0</span>);
+<a href=#192 id=192 data-nosnippet>192</a>    }
+<a href=#193 id=193 data-nosnippet>193</a>
+<a href=#194 id=194 data-nosnippet>194</a>    <span class="attr">#[test]
+<a href=#195 id=195 data-nosnippet>195</a>    #[should_panic(expected = <span class="string">"start &lt;= end &amp;&amp; start &lt; 8 * bytes.len()"</span>)]
+<a href=#196 id=196 data-nosnippet>196</a>    </span><span class="kw">fn </span>test_bits_from_bytes_panics_if_start_is_the_end_of_the_bytes() {
+<a href=#197 id=197 data-nosnippet>197</a>        get_bits_from_bytes(<span class="kw-2">&amp;</span>[<span class="number">0xff</span>], <span class="number">8</span>, <span class="number">8</span>);
+<a href=#198 id=198 data-nosnippet>198</a>    }
+<a href=#199 id=199 data-nosnippet>199</a>
+<a href=#200 id=200 data-nosnippet>200</a>    <span class="attr">#[test]
+<a href=#201 id=201 data-nosnippet>201</a>    #[should_panic(expected = <span class="string">"start &lt;= end &amp;&amp; start &lt; 8 * bytes.len()"</span>)]
+<a href=#202 id=202 data-nosnippet>202</a>    </span><span class="kw">fn </span>test_bits_from_bytes_panics_if_start_is_after_the_end_of_the_bytes() {
+<a href=#203 id=203 data-nosnippet>203</a>        get_bits_from_bytes(<span class="kw-2">&amp;</span>[<span class="number">0xff</span>], <span class="number">9</span>, <span class="number">100</span>);
+<a href=#204 id=204 data-nosnippet>204</a>    }
+<a href=#205 id=205 data-nosnippet>205</a>
+<a href=#206 id=206 data-nosnippet>206</a>    <span class="comment">// The number of bits per digit must be in 1, ..., usize::BITS. One assertion checks both bounds.
+<a href=#207 id=207 data-nosnippet>207</a>
+<a href=#208 id=208 data-nosnippet>208</a>    </span><span class="attr">#[test]
+<a href=#209 id=209 data-nosnippet>209</a>    #[should_panic(expected = <span class="string">"0 &lt; bits_per_digit &amp;&amp; bits_per_digit &lt;= usize::BITS as usize"</span>)]
+<a href=#210 id=210 data-nosnippet>210</a>    </span><span class="kw">fn </span>test_base_2w_expansion_zero_bits_per_digit() {
+<a href=#211 id=211 data-nosnippet>211</a>        compute_base_2w_expansion(<span class="kw-2">&amp;</span>[<span class="number">1</span>], <span class="number">0</span>);
+<a href=#212 id=212 data-nosnippet>212</a>    }
+<a href=#213 id=213 data-nosnippet>213</a>
+<a href=#214 id=214 data-nosnippet>214</a>    <span class="attr">#[test]
+<a href=#215 id=215 data-nosnippet>215</a>    #[should_panic(expected = <span class="string">"0 &lt; bits_per_digit &amp;&amp; bits_per_digit &lt;= usize::BITS as usize"</span>)]
+<a href=#216 id=216 data-nosnippet>216</a>    </span><span class="kw">fn </span>test_base_2w_expansion_too_many_bits_per_digit() {
+<a href=#217 id=217 data-nosnippet>217</a>        compute_base_2w_expansion(<span class="kw-2">&amp;</span>[<span class="number">1</span>], usize::BITS <span class="kw">as </span>usize + <span class="number">1</span>);
+<a href=#218 id=218 data-nosnippet>218</a>    }
+<a href=#219 id=219 data-nosnippet>219</a>
+<a href=#220 id=220 data-nosnippet>220</a>    <span class="attr">#[test]
+<a href=#221 id=221 data-nosnippet>221</a>    </span><span class="kw">fn </span>test_test_bit() {
+<a href=#222 id=222 data-nosnippet>222</a>        <span class="kw">let </span>bytes = [<span class="number">0b00000001</span>, <span class="number">0b10000010</span>];
+<a href=#223 id=223 data-nosnippet>223</a>        <span class="kw">let </span>set_bits = [<span class="number">0</span>, <span class="number">9</span>, <span class="number">15</span>];
+<a href=#224 id=224 data-nosnippet>224</a>        <span class="comment">// Bits after the end of the bytes are zero.
+<a href=#225 id=225 data-nosnippet>225</a>        </span><span class="kw">for </span>index <span class="kw">in </span><span class="number">0</span>..<span class="number">100 </span>{
+<a href=#226 id=226 data-nosnippet>226</a>            <span class="macro">assert_eq!</span>(test_bit(<span class="kw-2">&amp;</span>bytes, index), set_bits.contains(<span class="kw-2">&amp;</span>index));
+<a href=#227 id=227 data-nosnippet>227</a>        }
+<a href=#228 id=228 data-nosnippet>228</a>        <span class="macro">assert!</span>(!test_bit(<span class="kw-2">&amp;</span>[<span class="number">0xff</span>], <span class="number">8</span>));
+<a href=#229 id=229 data-nosnippet>229</a>        <span class="macro">assert!</span>(!test_bit(<span class="kw-2">&amp;</span>[], <span class="number">0</span>));
+<a href=#230 id=230 data-nosnippet>230</a>    }
+<a href=#231 id=231 data-nosnippet>231</a>
+<a href=#232 id=232 data-nosnippet>232</a>    <span class="attr">#[test]
+<a href=#233 id=233 data-nosnippet>233</a>    </span><span class="kw">fn </span>test_div_ceil() {
+<a href=#234 id=234 data-nosnippet>234</a>        <span class="kw">for </span>(numerator, denominator, expected) <span class="kw">in </span>[
+<a href=#235 id=235 data-nosnippet>235</a>            (<span class="number">0</span>, <span class="number">1</span>, <span class="number">0</span>),
+<a href=#236 id=236 data-nosnippet>236</a>            (<span class="number">0</span>, <span class="number">5</span>, <span class="number">0</span>),
+<a href=#237 id=237 data-nosnippet>237</a>            (<span class="number">1</span>, <span class="number">5</span>, <span class="number">1</span>),
+<a href=#238 id=238 data-nosnippet>238</a>            (<span class="number">5</span>, <span class="number">5</span>, <span class="number">1</span>),
+<a href=#239 id=239 data-nosnippet>239</a>            (<span class="number">6</span>, <span class="number">5</span>, <span class="number">2</span>),
+<a href=#240 id=240 data-nosnippet>240</a>            (<span class="number">10</span>, <span class="number">5</span>, <span class="number">2</span>),
+<a href=#241 id=241 data-nosnippet>241</a>        ] {
+<a href=#242 id=242 data-nosnippet>242</a>            <span class="macro">assert_eq!</span>(div_ceil(numerator, denominator), expected);
+<a href=#243 id=243 data-nosnippet>243</a>        }
+<a href=#244 id=244 data-nosnippet>244</a>    }
+<a href=#245 id=245 data-nosnippet>245</a>
+<a href=#246 id=246 data-nosnippet>246</a>    <span class="attr">#[test]
+<a href=#247 id=247 data-nosnippet>247</a>    </span><span class="kw">fn </span>test_biguint_to_le_bytes() {
+<a href=#248 id=248 data-nosnippet>248</a>        <span class="macro">assert_eq!</span>(BigUint::from(<span class="number">0u8</span>).to_le_bytes(), [<span class="number">0</span>]);
+<a href=#249 id=249 data-nosnippet>249</a>        <span class="macro">assert_eq!</span>(BigUint::from(<span class="number">0x010203u32</span>).to_le_bytes(), [<span class="number">3</span>, <span class="number">2</span>, <span class="number">1</span>]);
+<a href=#250 id=250 data-nosnippet>250</a>    }
+<a href=#251 id=251 data-nosnippet>251</a>
+<a href=#252 id=252 data-nosnippet>252</a>    <span class="attr">#[test]
+<a href=#253 id=253 data-nosnippet>253</a>    </span><span class="kw">fn </span>test_is_power_of_two() {
+<a href=#254 id=254 data-nosnippet>254</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">0</span>));
+<a href=#255 id=255 data-nosnippet>255</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">1</span>));
+<a href=#256 id=256 data-nosnippet>256</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">2</span>));
+<a href=#257 id=257 data-nosnippet>257</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">3</span>));
+<a href=#258 id=258 data-nosnippet>258</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">4</span>));
+<a href=#259 id=259 data-nosnippet>259</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">511</span>));
+<a href=#260 id=260 data-nosnippet>260</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">512</span>));
+<a href=#261 id=261 data-nosnippet>261</a>        <span class="macro">assert!</span>(!is_power_of_2(<span class="number">513</span>));
+<a href=#262 id=262 data-nosnippet>262</a>        <span class="macro">assert!</span>(is_power_of_2(<span class="number">4096</span>));
+<a href=#263 id=263 data-nosnippet>263</a>    }
+<a href=#264 id=264 data-nosnippet>264</a>}
 </code></pre></div></section></main></body></html>
