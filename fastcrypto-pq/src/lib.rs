@@ -12,8 +12,8 @@
 //!
 //! Kept out of the core `fastcrypto` crate deliberately: the C backend (mldsa-native) is
 //! compiled by the `mysten-mldsa-native-rs` wrapper crate this one depends on, which needs a
-//! C toolchain and has no wasm32-unknown-unknown support yet. Neither requirement should
-//! apply to consumers who only need the classical schemes.
+//! C toolchain. That requirement should not apply to consumers who only need the classical
+//! schemes.
 //!
 //! Currently implements ML-DSA-65 (FIPS 204). The exact mldsa-native pin and its update
 //! procedure are documented in the wrapper crate's PROVENANCE.md.
