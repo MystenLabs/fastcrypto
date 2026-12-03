@@ -50,7 +50,7 @@ TEST_ENDPOINTS = {
 
 
 def configured_endpoints():
-    endpoints = ENDPOINTS.copy()
+    endpoints = {**ENDPOINTS, **TEST_ENDPOINTS}
     for pool in os.environ.get("JWKS_AWS_TENANTS", "").split():
         match = re.fullmatch(r"([a-z]{2}(?:-[a-z]+)+-\d+)_[A-Za-z0-9]+", pool)
         if not match:
