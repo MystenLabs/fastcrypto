@@ -38,7 +38,13 @@ ignore = [
     # The fix is only available in crypto-bigint 0.7, which requires upgrading
     # the RustCrypto elliptic curve crates. Exploitability is limited and depends
     # on compiler and target CPU, so we accept it until that upgrade.
-    "RUSTSEC-2026-0387"
+    "RUSTSEC-2026-0387",
+    # curve25519-dalek 4.1.3 only enables the affected AVX-512 backend on
+    # nightly. The workspace and this check use the pinned stable toolchain.
+    # The latest bulletproofs release (5.0.0) still requires Dalek 4.x.
+    # Remove this exception once bulletproofs supports Dalek 5.1.0 or later
+    # and the workspace has upgraded.
+    "RUSTSEC-2026-0620",
 ]
 # Threshold for security vulnerabilities, any vulnerability with a CVSS score
 # lower than the range specified will be ignored. Note that ignored advisories
