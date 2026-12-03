@@ -670,8 +670,8 @@ pub struct ZkLoginInputsV2 {
     proof_points: ZkLoginProof,
     ext_iss: String,
     header_base64: String,
-    /// A 32-byte seed, represented in JSON as "0x" followed by 64 hex characters.
-    #[serde_as(as = "serde_with::IfIsHumanReadable<fastcrypto::encoding::Hex>")]
+    /// "0x" followed by 64 hex characters.
+    #[serde_as(as = "fastcrypto::encoding::Hex")]
     #[schemars(with = "String")]
     address_seed: AddressSeed,
     #[serde(skip)]
