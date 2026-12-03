@@ -14,8 +14,8 @@ flowchart LR
     A["mldsa-native<br/>(verified C)"] --> B["mysten-mldsa-native-rs<br/>(Rust wrapper)"] --> C["fastcrypto-pq<br/>(this crate)"] --> D["Sui"]
 ```
 
-The wrapper is a separate crate because it needs a C toolchain and does not build for
-wasm32; consumers who only want fastcrypto's classical schemes pay neither cost. On
+The wrapper is a separate crate because it needs a C toolchain; consumers who only want
+fastcrypto's classical schemes do not pay that cost. On
 the ML-DSA side this crate adds no cryptography of its own, only the trait
 implementations, serialization, and the key-management contract the rest of Sui
 relies on. The SLH-DSA side is implemented here directly, in pure Rust.
