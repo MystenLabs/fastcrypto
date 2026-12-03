@@ -23,6 +23,7 @@ use test_strategy::Arbitrary;
 const PROVER_DEV_SERVER_URL: &str = "https://prover-dev.mystenlabs.com/v1";
 
 #[tokio::test]
+#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_twitch() {
     // Use a fixed Twitch token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -63,6 +64,7 @@ async fn test_end_to_end_twitch() {
 }
 
 #[tokio::test]
+#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_kakao() {
     // Use a fixed Kakao token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -107,6 +109,7 @@ async fn test_end_to_end_kakao() {
 }
 
 #[tokio::test]
+#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_apple() {
     // Use a fixed Apple token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -150,6 +153,7 @@ async fn test_end_to_end_apple() {
 }
 
 #[tokio::test]
+#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_slack() {
     // Use a fixed Slack token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -201,6 +205,7 @@ struct TestData {
 }
 
 #[tokio::test]
+#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_all_providers() {
     // All JWT generated against nonce hTPpgF7XAKbW37rEUS6pEVZqmoI. This is derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
     let file =
@@ -304,6 +309,7 @@ struct TestInputStruct {
 }
 
 #[proptest(async = "tokio")]
+#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_test_issuer(test_input: TestInputStruct) {
     // this test is mean to run a long time (~10 minutes on macbook)
     async {
