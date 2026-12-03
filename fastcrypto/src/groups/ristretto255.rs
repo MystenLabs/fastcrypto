@@ -23,10 +23,11 @@ use curve25519_dalek::ristretto::VartimeRistrettoPrecomputation;
 use curve25519_dalek::scalar::Scalar as ExternalScalar;
 use curve25519_dalek::traits::{Identity, VartimeMultiscalarMul, VartimePrecomputedMultiscalarMul};
 use derive_more::{Add, From, Mul, Neg, Sub};
-use elliptic_curve::group::GroupEncoding;
 use elliptic_curve::hash2curve::{ExpandMsg, ExpandMsgXmd, Expander};
-use elliptic_curve::{Field, Group};
 use fastcrypto_derive::GroupOpsExtend;
+use group::ff::Field;
+use group::{Group, GroupEncoding};
+use rand_core_compat::Rng06;
 use std::ops::{Div, Mul};
 use zeroize::Zeroize;
 
@@ -304,7 +305,7 @@ impl GroupElement for RistrettoScalar {
 
 impl Scalar for RistrettoScalar {
     fn rand<R: AllowedRng>(rng: &mut R) -> Self {
-        Self(ExternalScalar::random(rng))
+        Self(ExternalScalar::random(&mut Rng06(rng)))
     }
 
     fn inverse(&self) -> FastCryptoResult<Self> {
