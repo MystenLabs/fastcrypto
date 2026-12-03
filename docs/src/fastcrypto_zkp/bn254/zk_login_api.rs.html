@@ -327,7 +327,7 @@
 <a href=#327 id=327 data-nosnippet>327</a>    global_pvk()
 <a href=#328 id=328 data-nosnippet>328</a>}
 <a href=#329 id=329 data-nosnippet>329</a>
-<a href=#330 id=330 data-nosnippet>330</a><span class="doccomment">/// Load a fixed verifying key for V2 (insecure/test). Based on zklogin-circuits v2-main branch artifacts/dev/zkLogin.vkey (finalized v2 circuit).
+<a href=#330 id=330 data-nosnippet>330</a><span class="doccomment">/// Load a fixed verifying key for V2 (insecure/test). Based on zklogin-circuits artifacts/dev/zkLogin.vkey at commit c25fb24 (the v2 circuit that prover-dev-v2 runs).
 <a href=#331 id=331 data-nosnippet>331</a></span><span class="kw">fn </span>insecure_pvk_v2() -&gt; PreparedVerifyingKey&lt;Bn254&gt; {
 <a href=#332 id=332 data-nosnippet>332</a>    <span class="comment">// Convert the Circom G1/G2/GT to arkworks G1/G2/GT
 <a href=#333 id=333 data-nosnippet>333</a>    </span><span class="kw">let </span>vk_alpha_1 = g1_affine_from_str_projective(<span class="kw-2">&amp;</span><span class="macro">vec!</span>[
@@ -429,22 +429,22 @@
 <a href=#429 id=429 data-nosnippet>429</a>    <span class="kw">for </span>e <span class="kw">in </span>[
 <a href=#430 id=430 data-nosnippet>430</a>        <span class="macro">vec!</span>[
 <a href=#431 id=431 data-nosnippet>431</a>            Bn254FqElement::from_str(
-<a href=#432 id=432 data-nosnippet>432</a>                <span class="string">"7494019946711010262111829149650251402606293243816947408234427261113297488209"</span>,
+<a href=#432 id=432 data-nosnippet>432</a>                <span class="string">"17627844127658238866429422564138526348864921960902449121076380130485969924959"</span>,
 <a href=#433 id=433 data-nosnippet>433</a>            )
 <a href=#434 id=434 data-nosnippet>434</a>            .unwrap(),
 <a href=#435 id=435 data-nosnippet>435</a>            Bn254FqElement::from_str(
-<a href=#436 id=436 data-nosnippet>436</a>                <span class="string">"15277037309547978131462479061393755632702482465205499508808087107719455935457"</span>,
+<a href=#436 id=436 data-nosnippet>436</a>                <span class="string">"9994529086990908712739377633201714414828422800840636139475848652338901635349"</span>,
 <a href=#437 id=437 data-nosnippet>437</a>            )
 <a href=#438 id=438 data-nosnippet>438</a>            .unwrap(),
 <a href=#439 id=439 data-nosnippet>439</a>            Bn254FqElement::from_str(<span class="string">"1"</span>).unwrap(),
 <a href=#440 id=440 data-nosnippet>440</a>        ],
 <a href=#441 id=441 data-nosnippet>441</a>        <span class="macro">vec!</span>[
 <a href=#442 id=442 data-nosnippet>442</a>            Bn254FqElement::from_str(
-<a href=#443 id=443 data-nosnippet>443</a>                <span class="string">"11337299590256247592846534480065240790944417381563410255189124427241414159992"</span>,
+<a href=#443 id=443 data-nosnippet>443</a>                <span class="string">"2616972866320746088955487238328659861985765728748822076130866188759427696531"</span>,
 <a href=#444 id=444 data-nosnippet>444</a>            )
 <a href=#445 id=445 data-nosnippet>445</a>            .unwrap(),
 <a href=#446 id=446 data-nosnippet>446</a>            Bn254FqElement::from_str(
-<a href=#447 id=447 data-nosnippet>447</a>                <span class="string">"10513214342948426742825684049934611922239382370302051503558098869981509341761"</span>,
+<a href=#447 id=447 data-nosnippet>447</a>                <span class="string">"2518441996734993066674254673943771360163799177006757333557736196289195906184"</span>,
 <a href=#448 id=448 data-nosnippet>448</a>            )
 <a href=#449 id=449 data-nosnippet>449</a>            .unwrap(),
 <a href=#450 id=450 data-nosnippet>450</a>            Bn254FqElement::from_str(<span class="string">"1"</span>).unwrap(),
