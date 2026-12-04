@@ -65,7 +65,7 @@ impl Slip10Node {
     ///
     /// The child is always hardened: the hardened bit is set whether or not `index` has it,
     /// so `index` and `index | 2^31` give the same child.
-    fn ckd_priv(&self, index: u32) -> Self {
+    fn ckd_priv_hardened(&self, index: u32) -> Self {
         let index = index | HARDENED_OFFSET;
         Self::derive(
             &self.chain_code,
@@ -111,7 +111,7 @@ pub fn derive_hardened(
     }
     let mut node = Slip10Node::master_key_generation(master_key, seed);
     for &index in indexes {
-        node = node.ckd_priv(index);
+        node = node.ckd_priv_hardened(index);
     }
     Ok(node)
 }
