@@ -44,8 +44,8 @@ mod mldsa44_benches {
             b.iter(|| MLDSA44KeyPair::generate(&mut csprng))
         });
 
-        // Parsing a private key (i.e. the seed) costs a key generation: the wire format is the 32-byte
-        // seed, so from_bytes re-runs the FIPS 204 key expansion.
+        // Parsing a private key only stores the 32-byte seed: the FIPS 204 key expansion runs on
+        // first use, e.g. the first signature.
         let mut csprng2: ThreadRng = thread_rng();
         let seed = MLDSA44KeyPair::generate(&mut csprng2).as_ref().to_vec();
         group.bench_function("MLDSA44 private key from bytes", move |b| {
