@@ -115,7 +115,6 @@ pub fn derive_hardened(
     }
     let mut node = Slip10Node::master(master_key, seed);
     for &index in indexes {
-        // Assigning drops, and so zeroizes, the parent in place.
         node = node.hardened_child(index);
     }
     Ok(node)
