@@ -50,7 +50,7 @@ TEST_ENDPOINTS = {
 
 
 def configured_endpoints():
-    endpoints = {**ENDPOINTS, **TEST_ENDPOINTS}
+    endpoints = ENDPOINTS.copy()
     for pool in os.environ.get("JWKS_AWS_TENANTS", "").split():
         match = re.fullmatch(r"([a-z]{2}(?:-[a-z]+)+-\d+)_[A-Za-z0-9]+", pool)
         if not match:
@@ -125,12 +125,15 @@ def describe_change(before, after, label, format_value):
     old_values = {value for values in before.values() for value in values}
     new_values = {value for values in after.values() for value in values}
     if old_values != new_values:
-        return f"{label} from {describe(old_values)} to {describe(new_values)}"
+        return f"{label} is now {describe(new_values)} (was {describe(old_values)})"
 
     # A retained key ID can change even while the endpoint still advertises the same overall set.
     for kid in sorted((before.keys() & after.keys()) - {""}):
         if before[kid] != after[kid]:
-            return f"{label} for kid {json.dumps(kid)} from {describe(before[kid])} to {describe(after[kid])}"
+            return (
+                f"{label} for kid {json.dumps(kid)} is now {describe(after[kid])} "
+                f"(was {describe(before[kid])})"
+            )
     return None
 
 
@@ -172,8 +175,17 @@ def test_ping(webhook):
 def poll(path, endpoints, webhook):
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"providers": {}, "pending": []}
     providers = state["providers"]
+    # Older cached runs may have queued test-issuer notices alongside production alerts.
+    test_alert_prefixes = tuple(f"• {name}: " for name in TEST_ENDPOINTS)
+    pending = []
+    for message in state["pending"]:
+        lines = [line for line in message.split("\n") if not line.startswith(test_alert_prefixes)]
+        if lines:
+            pending.append("\n".join(lines))
+    updated = pending != state["pending"]
+    state["pending"] = pending
     changes = []
-    updated = failed = False
+    failed = False
     with ThreadPoolExecutor(max_workers=10) as pool:
         requests = {name: pool.submit(fetch_snapshot, url) for name, url in endpoints.items()}
         for name, request in requests.items():
@@ -187,22 +199,21 @@ def poll(path, endpoints, webhook):
             if previous is None:
                 print(f"{name} baseline recorded")
             elif previous != current:
-                size = describe_change(previous["sizes"], current["sizes"], "RSA size", lambda bits: f"{bits}-bit")
-                scheme = describe_change(previous["schemes"], current["schemes"], "signing scheme", str)
-                details = "; ".join(change for change in (size, scheme) if change)
+                size = describe_change(previous["sizes"], current["sizes"], "RSA key size", lambda bits: f"{bits} bits")
+                scheme = describe_change(previous["schemes"], current["schemes"], "Signing scheme", str)
+                details = "\n  ".join(change for change in (size, scheme) if change)
                 if details:
-                    changes.append(f"• {name}: {details}")
+                    changes.append(f"• Issuer {name} JWK status changed\n  {endpoints[name]}\n  {details}")
             if previous != current:
                 providers[name] = current
                 updated = True
 
-    pending = state["pending"]
     if changes:
-        pending.append("\n".join(changes))
+        pending.append("\n\n".join(changes))
     if updated:
         save_state(path, state)
     while pending:
-        post_slack(webhook, "zkLogin JWKS changed", pending[0])
+        post_slack(webhook, "zkLogin JWKS alert", pending[0])
         pending.pop(0)
         save_state(path, state)
         print("Delivered JWKS change alert to Slack")
