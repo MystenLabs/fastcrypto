@@ -1539,6 +1539,7 @@ dependencies = [
  "generic-tests",
  "hex",
  "itertools 0.12.1",
+ "proptest",
  "rand 0.8.8",
  "reed-solomon-erasure",
  "serde",
