@@ -38,6 +38,10 @@ serde_json = "1.0.93"
 wycheproof.workspace = true
 
 [[bench]]
+name = "mldsa44"
+harness = false
+
+[[bench]]
 name = "mldsa65"
 harness = false
 
