@@ -113,10 +113,10 @@ pub fn derive_hardened(
     if seed.len() > MAX_SEED_LENGTH {
         return Err(FastCryptoError::InputTooLong(MAX_SEED_LENGTH));
     }
-    // Each parent is dropped, and so zeroized, as soon as its child is derived.
-    Ok(indexes
-        .iter()
-        .fold(Slip10Node::master(master_key, seed), |node, &index| {
-            node.hardened_child(index)
-        }))
+    let mut node = Slip10Node::master(master_key, seed);
+    for &index in indexes {
+        // Assigning drops, and so zeroizes, the parent in place.
+        node = node.hardened_child(index);
+    }
+    Ok(node)
 }
