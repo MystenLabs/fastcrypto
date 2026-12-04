@@ -19,7 +19,12 @@ pub const MIN_SEED_LENGTH: usize = 16;
 /// Upper bound of the SLIP-0010 seed range, see [`MIN_SEED_LENGTH`].
 pub const MAX_SEED_LENGTH: usize = 64;
 
-const HARDENED_OFFSET: u32 = 0x8000_0000;
+/// Indexes from this value on denote hardened children.
+const HARDENED_OFFSET: u32 = 1 << 31;
+
+/// The length in bytes of a node secret and of a chain code: the two halves of an
+/// HMAC-SHA512 output.
+const NODE_HALF_LENGTH: usize = 32;
 
 /// The schemes this module derives keys for, each with its SLIP-0010 master key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,8 +50,47 @@ impl Slip10MasterKey {
 /// material.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Slip10Node {
-    pub secret: [u8; 32],
-    pub chain_code: [u8; 32],
+    pub secret: [u8; NODE_HALF_LENGTH],
+    pub chain_code: [u8; NODE_HALF_LENGTH],
+}
+
+impl Slip10Node {
+    /// The master node: `HMAC-SHA512(master key, seed)`.
+    fn master_key_generation(master_key: Slip10MasterKey, seed: &[u8]) -> Self {
+        Self::derive(master_key.slip10_string(), &[seed])
+    }
+
+    /// The hardened child at `index`: `HMAC-SHA512(chain code, 0x00 || secret || ser32(index))`,
+    /// where the zero byte pads the secret to the length of a serialized private key.
+    ///
+    /// The child is always hardened: the hardened bit is set whether or not `index` has it,
+    /// so `index` and `index | 2^31` give the same child.
+    fn ckd_priv_hardened(&self, index: u32) -> Self {
+        let index = index | HARDENED_OFFSET;
+        Self::derive(
+            &self.chain_code,
+            &[&[0x00], &self.secret, &index.to_be_bytes()],
+        )
+    }
+
+    /// Splits `HMAC-SHA512(key, data)` into the node secret (left half) and the chain
+    /// code (right half).
+    fn derive(key: &[u8], data: &[&[u8]]) -> Self {
+        let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
+        for part in data {
+            mac.update(part);
+        }
+        let mut output = mac.finalize().into_bytes();
+        let (secret, chain_code) = output.split_at(NODE_HALF_LENGTH);
+        let node = Self {
+            secret: secret.try_into().expect("left half of a 64-byte output"),
+            chain_code: chain_code
+                .try_into()
+                .expect("right half of a 64-byte output"),
+        };
+        output.as_mut_slice().zeroize();
+        node
+    }
 }
 
 /// Derive the node for `indexes` under `master_key`. Every level is hardened,
@@ -65,31 +109,9 @@ pub fn derive_hardened(
     if seed.len() > MAX_SEED_LENGTH {
         return Err(FastCryptoError::InputTooLong(MAX_SEED_LENGTH));
     }
-
-    let mut node = hmac_sha512(master_key.slip10_string(), seed);
-    for index in indexes {
-        // Hardened child: HMAC(chain code, 0x00 || secret || index).
-        let mut data = [0u8; 37];
-        data[1..33].copy_from_slice(&node[..32]);
-        data[33..].copy_from_slice(&(index | HARDENED_OFFSET).to_be_bytes());
-        let next = hmac_sha512(&node[32..], &data);
-        data.zeroize();
-        node.zeroize();
-        node = next;
+    let mut node = Slip10Node::master_key_generation(master_key, seed);
+    for &index in indexes {
+        node = node.ckd_priv_hardened(index);
     }
-
-    let mut result = Slip10Node {
-        secret: [0u8; 32],
-        chain_code: [0u8; 32],
-    };
-    result.secret.copy_from_slice(&node[..32]);
-    result.chain_code.copy_from_slice(&node[32..]);
-    node.zeroize();
-    Ok(result)
-}
-
-fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; 64] {
-    let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
-    mac.update(data);
-    mac.finalize().into_bytes().into()
+    Ok(node)
 }
