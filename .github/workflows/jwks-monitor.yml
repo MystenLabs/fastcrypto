@@ -1,0 +1,64 @@
+name: zkLogin JWKS Monitor
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_ping:
+        description: 'Check the test issuers and send one Slack @here test ping'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jwks-monitor
+
+jobs:
+  poll:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: Send Slack test ping
+        if: inputs.test_ping
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python3 scripts/monitor_jwks.py --test-ping
+
+      - name: Restore JWKS baseline
+        if: inputs.test_ping != true
+        id: restore-state
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: target/jwks-monitor-state.json
+          key: zklogin-jwks-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: zklogin-jwks-v1-
+
+      - name: Check endpoints and post alerts
+        if: inputs.test_ping != true
+        id: poll
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          JWKS_AWS_TENANTS: ${{ vars.JWKS_AWS_TENANTS }}
+          PREVIOUS_HASH: ${{ hashFiles('target/jwks-monitor-state.json') }}
+        run: |
+          echo "previous_hash=$PREVIOUS_HASH" >> "$GITHUB_OUTPUT"
+          python3 scripts/monitor_jwks.py --state-file target/jwks-monitor-state.json
+
+      # Keep successful baselines and pending alerts even if an endpoint or Slack failed.
+      - name: Save JWKS baseline and pending alerts
+        if: >-
+          ${{ !cancelled() && steps.restore-state.outcome == 'success' && steps.poll.outcome != 'skipped' &&
+          hashFiles('target/jwks-monitor-state.json') != '' &&
+          hashFiles('target/jwks-monitor-state.json') != steps.poll.outputs.previous_hash }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: target/jwks-monitor-state.json
+          key: ${{ steps.restore-state.outputs.cache-primary-key }}
