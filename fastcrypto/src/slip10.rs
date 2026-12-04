@@ -57,7 +57,7 @@ pub struct Slip10Node {
 impl Slip10Node {
     /// The master node: `HMAC-SHA512(master key, seed)`.
     fn master(master_key: Slip10MasterKey, seed: &[u8]) -> Self {
-        Self::from_bytes(hmac_sha512(master_key.slip10_string(), &[seed]))
+        Self::from_hmac(master_key.slip10_string(), &[seed])
     }
 
     /// The hardened child at `index`: `HMAC-SHA512(chain code, 0x00 || secret || ser32(index))`,
@@ -67,34 +67,30 @@ impl Slip10Node {
     /// so `index` and `index | 2^31` give the same child.
     fn hardened_child(&self, index: u32) -> Self {
         let index = index | HARDENED_OFFSET;
-        Self::from_bytes(hmac_sha512(
+        Self::from_hmac(
             &self.chain_code,
             &[&[0x00], &self.secret, &index.to_be_bytes()],
-        ))
+        )
     }
 
-    /// Splits `bytes` into the node secret (left half) and the chain code (right half),
-    /// and zeroizes `bytes`.
-    fn from_bytes(mut bytes: [u8; 2 * NODE_HALF_LENGTH]) -> Self {
-        let (secret, chain_code) = bytes.split_at(NODE_HALF_LENGTH);
+    /// Splits `HMAC-SHA512(key, data)` into the node secret (left half) and the chain
+    /// code (right half).
+    fn from_hmac(key: &[u8], data: &[&[u8]]) -> Self {
+        let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
+        for part in data {
+            mac.update(part);
+        }
+        let mut output = mac.finalize().into_bytes();
+        let (secret, chain_code) = output.split_at(NODE_HALF_LENGTH);
         let node = Self {
-            secret: secret.try_into().expect("left half of a 64-byte array"),
+            secret: secret.try_into().expect("left half of a 64-byte output"),
             chain_code: chain_code
                 .try_into()
-                .expect("right half of a 64-byte array"),
+                .expect("right half of a 64-byte output"),
         };
-        bytes.zeroize();
+        output.as_mut_slice().zeroize();
         node
     }
-}
-
-/// `HMAC-SHA512(key, data[0] || data[1] || ...)`.
-fn hmac_sha512(key: &[u8], data: &[&[u8]]) -> [u8; 2 * NODE_HALF_LENGTH] {
-    let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
-    for part in data {
-        mac.update(part);
-    }
-    mac.finalize().into_bytes().into()
 }
 
 /// Derive the node for `indexes` under `master_key`. Every level is hardened,
