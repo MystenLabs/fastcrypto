@@ -2440,8 +2440,7 @@ dependencies = [
 [[package]]
 name = "mysten-mldsa-native-rs"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55f032af88096efb243ec0437d9d3221e99bd36dccff6b76b2935154b30f3312"
+source = "git+https://github.com/MystenLabs/mysten-mldsa-native-rs?rev=0fb4e160981254ba508a11ac353cf880185b5a4a#0fb4e160981254ba508a11ac353cf880185b5a4a"
 dependencies = [
  "cc",
  "cpufeatures",
