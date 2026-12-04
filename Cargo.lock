@@ -2440,7 +2440,7 @@ dependencies = [
 [[package]]
 name = "mysten-mldsa-native-rs"
 version = "0.2.1"
-source = "git+https://github.com/MystenLabs/mysten-mldsa-native-rs?rev=0fb4e160981254ba508a11ac353cf880185b5a4a#0fb4e160981254ba508a11ac353cf880185b5a4a"
+source = "git+https://github.com/MystenLabs/mysten-mldsa-native-rs?rev=f334470b9086cd470cc6759b953c3023c2db3d26#f334470b9086cd470cc6759b953c3023c2db3d26"
 dependencies = [
  "cc",
  "cpufeatures",
