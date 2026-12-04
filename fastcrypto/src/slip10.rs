@@ -56,7 +56,7 @@ pub struct Slip10Node {
 
 impl Slip10Node {
     /// The master node: `HMAC-SHA512(master key, seed)`.
-    fn master(master_key: Slip10MasterKey, seed: &[u8]) -> Self {
+    fn master_key_generation(master_key: Slip10MasterKey, seed: &[u8]) -> Self {
         Self::derive(master_key.slip10_string(), &[seed])
     }
 
@@ -65,7 +65,7 @@ impl Slip10Node {
     ///
     /// The child is always hardened: the hardened bit is set whether or not `index` has it,
     /// so `index` and `index | 2^31` give the same child.
-    fn hardened_child(&self, index: u32) -> Self {
+    fn ckd_priv(&self, index: u32) -> Self {
         let index = index | HARDENED_OFFSET;
         Self::derive(
             &self.chain_code,
@@ -109,9 +109,9 @@ pub fn derive_hardened(
     if seed.len() > MAX_SEED_LENGTH {
         return Err(FastCryptoError::InputTooLong(MAX_SEED_LENGTH));
     }
-    let mut node = Slip10Node::master(master_key, seed);
+    let mut node = Slip10Node::master_key_generation(master_key, seed);
     for &index in indexes {
-        node = node.hardened_child(index);
+        node = node.ckd_priv(index);
     }
     Ok(node)
 }
