@@ -15,14 +15,19 @@
 //! C toolchain. That requirement should not apply to consumers who only need the classical
 //! schemes.
 //!
-//! Currently implements ML-DSA-65 (FIPS 204). The exact mldsa-native pin and its update
+//! Currently implements ML-DSA-44 and ML-DSA-65 (FIPS 204). The exact mldsa-native pin and its update
 //! procedure are documented in the wrapper crate's PROVENANCE.md.
 
 // Each scheme is a self-contained module directory; a new scheme is a sibling directory plus
 // one line here, and its tests in src/tests/<scheme>_tests.rs.
+pub mod mldsa44;
 pub mod mldsa65;
 pub mod slip10;
 pub mod sphincs;
+
+#[cfg(test)]
+#[path = "tests/mldsa44_tests.rs"]
+pub mod mldsa44_tests;
 
 #[cfg(test)]
 #[path = "tests/mldsa65_tests.rs"]
