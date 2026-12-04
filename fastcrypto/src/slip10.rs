@@ -57,7 +57,7 @@ pub struct Slip10Node {
 impl Slip10Node {
     /// The master node: `HMAC-SHA512(master key, seed)`.
     fn master(master_key: Slip10MasterKey, seed: &[u8]) -> Self {
-        Self::from_hmac(master_key.slip10_string(), &[seed])
+        Self::derive(master_key.slip10_string(), &[seed])
     }
 
     /// The hardened child at `index`: `HMAC-SHA512(chain code, 0x00 || secret || ser32(index))`,
@@ -67,7 +67,7 @@ impl Slip10Node {
     /// so `index` and `index | 2^31` give the same child.
     fn hardened_child(&self, index: u32) -> Self {
         let index = index | HARDENED_OFFSET;
-        Self::from_hmac(
+        Self::derive(
             &self.chain_code,
             &[&[0x00], &self.secret, &index.to_be_bytes()],
         )
@@ -75,7 +75,7 @@ impl Slip10Node {
 
     /// Splits `HMAC-SHA512(key, data)` into the node secret (left half) and the chain
     /// code (right half).
-    fn from_hmac(key: &[u8], data: &[&[u8]]) -> Self {
+    fn derive(key: &[u8], data: &[&[u8]]) -> Self {
         let mut mac = Hmac::<Sha512>::new_from_slice(key).expect("HMAC accepts any key length");
         for part in data {
             mac.update(part);
