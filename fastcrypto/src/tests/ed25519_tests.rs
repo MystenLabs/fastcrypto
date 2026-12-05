@@ -278,7 +278,7 @@ fn verify_bytes(pk: &[u8], sig: &[u8], msg: &[u8]) -> bool {
     }
 }
 
-/// Point decompression of curve25519-dalek 4, which ed25519-consensus does not use (it uses the
+/// Point decompression of curve25519-dalek, which ed25519-consensus does not use (it uses the
 /// curve25519-dalek-ng fork). Like ZIP215, it accepts y ≥ p and x = 0 with the sign bit set.
 fn decompress(encoding: &[u8; PK_LENGTH]) -> Option<EdwardsPoint> {
     CompressedEdwardsY(*encoding).decompress()
@@ -370,7 +370,7 @@ fn reference_sign(
     (pk, signature_bytes(&big_r, s.as_bytes()))
 }
 
-/// ZIP215 verification, written from the specification on top of curve25519-dalek 4: A and R
+/// ZIP215 verification, written from the specification on top of curve25519-dalek: A and R
 /// must decode (non-canonical encodings allowed), s < ℓ, and [8]([s]B - R - [k]A) = 0.
 fn reference_verify(pk: &[u8], sig: &[u8], msg: &[u8]) -> bool {
     let (Ok(pk), Ok(sig)) = (
