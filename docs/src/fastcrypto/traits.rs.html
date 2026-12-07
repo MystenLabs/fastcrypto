@@ -384,20 +384,14 @@
 <a href=#384 id=384 data-nosnippet>384</a>    }
 <a href=#385 id=385 data-nosnippet>385</a>}
 <a href=#386 id=386 data-nosnippet>386</a>
-<a href=#387 id=387 data-nosnippet>387</a><span class="doccomment">/// Trait for objects that support an insecure default value that should **only** be used as a
-<a href=#388 id=388 data-nosnippet>388</a>/// placeholder.
-<a href=#389 id=389 data-nosnippet>389</a></span><span class="kw">pub trait </span>InsecureDefault {
-<a href=#390 id=390 data-nosnippet>390</a>    <span class="kw">fn </span>insecure_default() -&gt; <span class="self">Self</span>;
-<a href=#391 id=391 data-nosnippet>391</a>}
-<a href=#392 id=392 data-nosnippet>392</a>
-<a href=#393 id=393 data-nosnippet>393</a><span class="comment">// Whitelist the RNG our APIs accept (see https://rust-random.github.io/book/guide-rngs.html for
-<a href=#394 id=394 data-nosnippet>394</a>// others).
-<a href=#395 id=395 data-nosnippet>395</a></span><span class="doccomment">/// Trait impl'd by RNG's accepted by fastcrypto.
-<a href=#396 id=396 data-nosnippet>396</a></span><span class="kw">pub trait </span>AllowedRng: CryptoRng + RngCore {}
-<a href=#397 id=397 data-nosnippet>397</a>
-<a href=#398 id=398 data-nosnippet>398</a><span class="comment">// StdRng uses ChaCha12 (see https://github.com/rust-random/rand/issues/932).
-<a href=#399 id=399 data-nosnippet>399</a>// It should be seeded with OsRng (e.g., StdRng::from_rng(OsRng)).
-<a href=#400 id=400 data-nosnippet>400</a></span><span class="kw">impl </span>AllowedRng <span class="kw">for </span>StdRng {}
-<a href=#401 id=401 data-nosnippet>401</a><span class="comment">// thread_rng() uses OsRng for the seed, and ChaCha12 as the PRG function.
-<a href=#402 id=402 data-nosnippet>402</a></span><span class="kw">impl </span>AllowedRng <span class="kw">for </span>ThreadRng {}
+<a href=#387 id=387 data-nosnippet>387</a><span class="comment">// Whitelist the RNG our APIs accept (see https://rust-random.github.io/book/guide-rngs.html for
+<a href=#388 id=388 data-nosnippet>388</a>// others).
+<a href=#389 id=389 data-nosnippet>389</a></span><span class="doccomment">/// Trait impl'd by RNG's accepted by fastcrypto.
+<a href=#390 id=390 data-nosnippet>390</a></span><span class="kw">pub trait </span>AllowedRng: CryptoRng + RngCore {}
+<a href=#391 id=391 data-nosnippet>391</a>
+<a href=#392 id=392 data-nosnippet>392</a><span class="comment">// StdRng uses ChaCha12 (see https://github.com/rust-random/rand/issues/932).
+<a href=#393 id=393 data-nosnippet>393</a>// It should be seeded with OsRng (e.g., StdRng::from_rng(OsRng)).
+<a href=#394 id=394 data-nosnippet>394</a></span><span class="kw">impl </span>AllowedRng <span class="kw">for </span>StdRng {}
+<a href=#395 id=395 data-nosnippet>395</a><span class="comment">// thread_rng() uses OsRng for the seed, and ChaCha12 as the PRG function.
+<a href=#396 id=396 data-nosnippet>396</a></span><span class="kw">impl </span>AllowedRng <span class="kw">for </span>ThreadRng {}
 </code></pre></div></section></main></body></html>
