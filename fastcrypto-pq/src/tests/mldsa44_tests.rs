@@ -25,8 +25,7 @@ use serde::Serialize;
 use fastcrypto::encoding::{Base64, Encoding, Hex};
 use fastcrypto::error::FastCryptoError;
 use fastcrypto::traits::{
-    Authenticator, EncodeDecodeBase64, InsecureDefault, KeyPair, Signer, SigningKey, ToFromBytes,
-    VerifyingKey,
+    Authenticator, EncodeDecodeBase64, KeyPair, Signer, SigningKey, ToFromBytes, VerifyingKey,
 };
 
 use crate::mldsa44::{
@@ -444,16 +443,6 @@ fn verify_rejects_tampered_and_extreme_inputs() {
             assert_eq!(verify(pk, MSG, sig), Err(FastCryptoError::InvalidSignature));
         }
     }
-}
-
-#[test]
-fn insecure_default_is_all_zeros() {
-    let default = MLDSA44PublicKey::insecure_default();
-    assert_eq!(default.as_ref(), &[0u8; PK_LENGTH]);
-    assert_eq!(
-        default.verify(MSG, &keypair_from_seed(1).sign(MSG)),
-        Err(FastCryptoError::InvalidSignature)
-    );
 }
 
 /// Wycheproof's ML-DSA-44 verify set through the trait layer, which fixes the context to

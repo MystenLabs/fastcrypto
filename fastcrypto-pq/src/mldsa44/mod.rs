@@ -45,8 +45,8 @@ use fastcrypto::{
     error::FastCryptoError,
     impl_base64_display_fmt,
     traits::{
-        AllowedRng, Authenticator, EncodeDecodeBase64, InsecureDefault, KeyPair, Signer,
-        SigningKey, ToFromBytes, VerifyingKey,
+        AllowedRng, Authenticator, EncodeDecodeBase64, KeyPair, Signer, SigningKey, ToFromBytes,
+        VerifyingKey,
     },
 };
 use fastcrypto::{generate_bytes_representation, serialize_deserialize_with_to_from_bytes};
@@ -290,14 +290,6 @@ impl ToFromBytes for MLDSA44PublicKey {
         mldsa::VerifyingKey::from_bytes(bytes)
             .map(MLDSA44PublicKey)
             .map_err(|_| InvalidInput)
-    }
-}
-
-/// The all-zero public key, as a placeholder only. Its t1 component is zero, so anyone can
-/// forge a signature on any message under it: never use it to verify a signature.
-impl InsecureDefault for MLDSA44PublicKey {
-    fn insecure_default() -> Self {
-        MLDSA44PublicKey::from_bytes(&[0u8; MLDSA44_PUBLIC_KEY_LENGTH]).unwrap()
     }
 }
 
