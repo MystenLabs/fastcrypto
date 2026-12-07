@@ -3,7 +3,7 @@
 Post-quantum signature schemes behind fastcrypto's traits: ML-DSA (FIPS 204) at the
 ML-DSA-44 and ML-DSA-65 parameter sets, where ML-DSA-65 is the scheme Sui is integrating
 for quantum-safe accounts, and the SLH-DSA (FIPS 205) building blocks for hash-based
-signatures.
+signatures. ML-DSA-44 is behind the `mldsa44` feature, which is off by default.
 
 > [!WARNING]
 > This crate has not been audited and is not ready for production use.
@@ -59,8 +59,8 @@ smart-contract vaults rather than the native transaction path.
 ## Testing
 
 ```bash
-# everything, both schemes
-cargo test -p fastcrypto-pq --features native
+# everything, both schemes and both ML-DSA parameter sets
+cargo test -p fastcrypto-pq --features native,mldsa44
 
 # only the SLH-DSA building blocks
 cargo test -p fastcrypto-pq sphincs
