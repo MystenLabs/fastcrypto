@@ -40,7 +40,7 @@ use crate::error::FastCryptoResult;
 use crate::serde_helpers::{to_custom_error, BytesRepresentation};
 #[cfg(any(test, feature = "experimental"))]
 use crate::traits::AggregateAuthenticator;
-use crate::traits::{InsecureDefault, Signer};
+use crate::traits::Signer;
 use crate::{
     encoding::Base64,
     error::FastCryptoError,
@@ -280,12 +280,6 @@ impl ToFromBytes for Ed25519PublicKey {
         ed25519_consensus::VerificationKey::try_from(bytes)
             .map(Ed25519PublicKey)
             .map_err(|_| InvalidInput)
-    }
-}
-
-impl InsecureDefault for Ed25519PublicKey {
-    fn insecure_default() -> Self {
-        Ed25519PublicKey::from_bytes(&[0u8; 32]).unwrap()
     }
 }
 

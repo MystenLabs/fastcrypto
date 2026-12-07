@@ -4,7 +4,7 @@
 
 use crate::encoding::Encoding;
 use crate::test_helpers::verify_serialization;
-use crate::traits::{InsecureDefault, Signer};
+use crate::traits::Signer;
 use crate::{
     ed25519::{
         Ed25519AggregateSignature, Ed25519KeyPair, Ed25519PrivateKey, Ed25519PublicKey,
@@ -68,7 +68,7 @@ const SMALL_ORDER_CANONICAL: [[u8; PK_LENGTH]; 8] = [
     hex!("0100000000000000000000000000000000000000000000000000000000000000"),
     // (0, -1), of order 2.
     hex!("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
-    // (±sqrt(-1), 0), of order 4. The first one is `Ed25519PublicKey::insecure_default()`.
+    // (±sqrt(-1), 0), of order 4. The first one is the all-zero encoding.
     hex!("0000000000000000000000000000000000000000000000000000000000000000"),
     hex!("0000000000000000000000000000000000000000000000000000000000000080"),
     // The four points of order 8.
@@ -458,14 +458,14 @@ fn check_batch_agrees_with_individual(items: &[VerificationInput]) -> bool {
 fn serialize_deserialize() {
     let kp = keys().pop().unwrap();
     let pk = kp.public().clone();
-    let default_pk = Ed25519PublicKey::insecure_default();
+    let zero_pk = Ed25519PublicKey::from_bytes(&[0; PK_LENGTH]).unwrap();
     let sk = kp.private();
     let message = b"hello, narwhal";
     let sig = keys().pop().unwrap().sign(message);
     let default_sig = Ed25519Signature::default();
 
     verify_serialization(&pk, Some(pk.as_bytes()));
-    verify_serialization(&default_pk, Some(default_pk.as_bytes()));
+    verify_serialization(&zero_pk, Some(zero_pk.as_bytes()));
     verify_serialization(&sk, Some(sk.as_bytes()));
     verify_serialization(&sig, Some(sig.as_bytes()));
     verify_serialization(&default_sig, Some(default_sig.as_bytes()));
@@ -790,12 +790,6 @@ fn test_public_key_small_order_encodings() {
         assert_eq!(pk.as_bytes(), encoding);
         assert!(decompress(encoding).unwrap().is_small_order());
     }
-
-    // `insecure_default()` is the all-zero encoding, a point of order 4.
-    assert_eq!(
-        Ed25519PublicKey::insecure_default().as_bytes(),
-        SMALL_ORDER_CANONICAL[2]
-    );
 }
 
 #[test]
@@ -906,30 +900,30 @@ fn test_default_values() {
     let valid_sig = valid_kp.sign(b"message");
     let default_sig = Ed25519Signature::default();
     let valid_pk = valid_kp.public().clone();
-    let default_pk = Ed25519PublicKey::insecure_default();
+    // The all-zero encoding, a point of order 4.
+    let zero_pk = Ed25519PublicKey::from_bytes(&[0; PK_LENGTH]).unwrap();
     let valid_agg_sig =
         Ed25519AggregateSignature::aggregate(std::slice::from_ref(&valid_sig)).unwrap();
     let default_agg_sig = Ed25519AggregateSignature::default();
     assert_eq!(default_sig.as_bytes(), [1; SIG_LENGTH]);
-    assert_eq!(default_pk.as_bytes(), [0; PK_LENGTH]);
     assert!(default_agg_sig.as_bytes().is_empty());
 
-    // Default sig should fail (for both types of keys)
+    // Default sig should fail (for both keys)
     assert!(valid_pk.verify(b"message", &default_sig).is_err());
-    assert!(default_pk.verify(b"message", &default_sig).is_err());
+    assert!(zero_pk.verify(b"message", &default_sig).is_err());
 
-    // Verification with default pk should fail.
-    assert!(default_pk.verify(b"message", &valid_sig).is_err());
+    // Verification of an honest signature with the all-zero pk should fail.
+    assert!(zero_pk.verify(b"message", &valid_sig).is_err());
 
-    // Verifications with one of the default values should fail.
+    // Verifications with the default aggregate or the all-zero pk should fail.
     assert!(valid_agg_sig
         .verify(std::slice::from_ref(&valid_pk), b"message")
         .is_ok());
     assert!(valid_agg_sig
-        .verify(std::slice::from_ref(&default_pk), b"message")
+        .verify(std::slice::from_ref(&zero_pk), b"message")
         .is_err());
     assert!(default_agg_sig.verify(&[valid_pk], b"message").is_err());
-    assert!(default_agg_sig.verify(&[default_pk], b"message").is_err());
+    assert!(default_agg_sig.verify(&[zero_pk], b"message").is_err());
 }
 
 #[test]
@@ -1040,7 +1034,7 @@ fn test_challenge_hashes_encodings_as_given() {
 
 #[test]
 fn test_small_order_public_keys() {
-    // ZIP215 accepts public keys of small order, `insecure_default()` included. For such a key A,
+    // ZIP215 accepts public keys of small order, the all-zero encoding included. For such a key A,
     // [8][k]A = 0, so the verification equation [8][s]B = [8]R does not depend on the key or on the
     // message: (R, s) with R = [s]B verifies for every s < ℓ. A signature by an honest key does
     // not verify under them.

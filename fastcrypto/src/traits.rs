@@ -384,12 +384,6 @@ pub trait FromUniformBytes<const LENGTH: usize>: ToFromBytes {
     }
 }
 
-/// Trait for objects that support an insecure default value that should **only** be used as a
-/// placeholder.
-pub trait InsecureDefault {
-    fn insecure_default() -> Self;
-}
-
 // Whitelist the RNG our APIs accept (see https://rust-random.github.io/book/guide-rngs.html for
 // others).
 /// Trait impl'd by RNG's accepted by fastcrypto.

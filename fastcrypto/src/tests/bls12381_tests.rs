@@ -4,7 +4,6 @@
 use crate::encoding::Encoding;
 use crate::error::FastCryptoError;
 use crate::test_helpers::{signature_test_inputs_different_msg, verify_serialization};
-use crate::traits::InsecureDefault;
 use crate::traits::Signer;
 use crate::{
     bls12381::{BLS_G1_LENGTH, BLS_G2_LENGTH, BLS_PRIVATE_KEY_LENGTH},
@@ -528,9 +527,6 @@ fn test_infinity_encodings() {
     let mut uncompressed = vec![0u8; 2 * PK_LENGTH];
     uncompressed[0] = INFINITY_FLAG;
     assert_eq!(BLS12381PublicKey::from_bytes(&uncompressed).unwrap(), pk);
-
-    // The default public key is infinity as well.
-    assert_eq!(BLS12381PublicKey::insecure_default(), pk);
 }
 
 #[test]
@@ -1211,22 +1207,22 @@ fn test_verify_with_default_values() {
     let valid_sig = valid_kp.sign(b"message");
     let default_sig = BLS12381Signature::default();
     let valid_pk = valid_kp.public().clone();
-    let default_pk = BLS12381PublicKey::insecure_default();
+    let infinity_pk = BLS12381PublicKey::from_bytes(&infinity_encoding(PK_LENGTH)).unwrap();
     let valid_agg_sig = BLS12381AggregateSignature::aggregate(std::slice::from_ref(&valid_sig)).unwrap();
     let default_agg_sig = BLS12381AggregateSignature::default();
 
-    // Default sig should fail (for both types of keys)
+    // Default sig should fail (for both keys)
     assert!(valid_pk.verify(b"message", &default_sig).is_err());
-    assert!(default_pk.verify(b"message", &default_sig).is_err());
+    assert!(infinity_pk.verify(b"message", &default_sig).is_err());
 
-    // Verification with default pk should fail.
-    assert!(default_pk.verify(b"message", &valid_sig).is_err());
+    // Verification with the infinity pk should fail.
+    assert!(infinity_pk.verify(b"message", &valid_sig).is_err());
 
-    // Verifications with one of the default values should fail.
+    // Verifications with the default aggregate or the infinity pk should fail.
     assert!(valid_agg_sig.verify(std::slice::from_ref(&valid_pk), b"message").is_ok());
-    assert!(valid_agg_sig.verify(std::slice::from_ref(&default_pk), b"message").is_err());
+    assert!(valid_agg_sig.verify(std::slice::from_ref(&infinity_pk), b"message").is_err());
     assert!(default_agg_sig.verify(std::slice::from_ref(&valid_pk), b"message").is_err());
-    assert!(default_agg_sig.verify(std::slice::from_ref(&default_pk), b"message").is_err());
+    assert!(default_agg_sig.verify(std::slice::from_ref(&infinity_pk), b"message").is_err());
 }
 
 #[test]

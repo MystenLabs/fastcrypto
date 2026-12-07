@@ -26,8 +26,7 @@ use fastcrypto::error::FastCryptoError;
 use fastcrypto::hash::{HashFunction, Sha256};
 use fastcrypto::slip10::{derive_hardened, Slip10MasterKey, MAX_SEED_LENGTH, MIN_SEED_LENGTH};
 use fastcrypto::traits::{
-    Authenticator, EncodeDecodeBase64, InsecureDefault, KeyPair, Signer, SigningKey, ToFromBytes,
-    VerifyingKey,
+    Authenticator, EncodeDecodeBase64, KeyPair, Signer, SigningKey, ToFromBytes, VerifyingKey,
 };
 
 use crate::mldsa65::{
@@ -572,16 +571,6 @@ fn verify_rejects_tampered_and_extreme_inputs() {
             assert_eq!(verify(pk, MSG, sig), Err(FastCryptoError::InvalidSignature));
         }
     }
-}
-
-#[test]
-fn insecure_default_is_all_zeros() {
-    let default = MLDSA65PublicKey::insecure_default();
-    assert_eq!(default.as_ref(), &[0u8; PK_LENGTH]);
-    assert_eq!(
-        default.verify(MSG, &keypair_from_seed(1).sign(MSG)),
-        Err(FastCryptoError::InvalidSignature)
-    );
 }
 
 #[test]
