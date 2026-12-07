@@ -293,6 +293,8 @@ impl ToFromBytes for MLDSA44PublicKey {
     }
 }
 
+/// The all-zero public key, as a placeholder only. Its t1 component is zero, so anyone can
+/// forge a signature on any message under it: never use it to verify a signature.
 impl InsecureDefault for MLDSA44PublicKey {
     fn insecure_default() -> Self {
         MLDSA44PublicKey::from_bytes(&[0u8; MLDSA44_PUBLIC_KEY_LENGTH]).unwrap()
