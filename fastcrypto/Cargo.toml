@@ -149,3 +149,6 @@ ark-bls12-381 = "0.4.0"
 p256 = { version = "0.13.2", features = ["test-vectors"] }
 # Independent BLAKE2b implementation, used as a test oracle for Blake2b256.
 blake2b_simd = "1.0.4"
+# Independent P-384 ECDSA implementation, used as a test oracle for secp384r1. Already in Cargo.lock
+# through x509-parser.
+ring = "0.17"

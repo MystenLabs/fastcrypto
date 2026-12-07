@@ -36,7 +36,13 @@ mysten-mldsa-native-rs = "0.2.2"
 once_cell = "1.17.0"
 # Independent P-256 ECDSA implementation, used as an oracle for decoding and verification.
 p256 = { version = "0.13.2", features = ["ecdsa"] }
+# The backend of fastcrypto secp384r1. Used to compare the point it decodes from a public key with
+# the specification, whose arithmetic uses the crypto-bigint that p384 re-exports.
+p384 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 rand = "0.8.5"
+# Independent P-384 ECDSA implementation, used as an oracle for secp384r1 verification and key
+# derivation.
+ring = "0.17"
 # libsecp256k1, used as an oracle for BIP-340. Unlike rust-secp256k1 0.27, which fastcrypto's ECDSA
 # uses, this version doesn't replace its cryptography with mocks under cfg(fuzzing).
 secp256k1 = "0.31.1"
@@ -142,6 +148,20 @@ bench = false
 [[bin]]
 name = "secp256r1_ecrecover"
 path = "fuzz_targets/secp256r1_ecrecover.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secp384r1_deserialize"
+path = "fuzz_targets/secp384r1_deserialize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secp384r1_verify"
+path = "fuzz_targets/secp384r1_verify.rs"
 test = false
 doc = false
 bench = false

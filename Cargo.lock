@@ -1460,6 +1460,7 @@ dependencies = [
  "rand 0.8.8",
  "readonly",
  "rfc6979 0.4.0",
+ "ring",
  "rsa",
  "rust-base58",
  "rustc-hex",

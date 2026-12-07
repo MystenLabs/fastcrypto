@@ -29,6 +29,10 @@ pub mod secp256r1_tests;
 pub mod secp256r1_recoverable_tests;
 
 #[cfg(test)]
+#[path = "tests/secp384r1_tests.rs"]
+pub mod secp384r1_tests;
+
+#[cfg(test)]
 #[path = "tests/bls12381_tests.rs"]
 pub mod bls12381_tests;
 
@@ -121,6 +125,7 @@ pub mod private_seed;
 pub mod rsa;
 pub mod secp256k1;
 pub mod secp256r1;
+pub mod secp384r1;
 pub mod serde_helpers;
 pub mod signature_service;
 pub mod slip10;
