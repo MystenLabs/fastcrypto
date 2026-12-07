@@ -895,6 +895,7 @@ dependencies = [
  "hex-literal",
  "k256",
  "libfuzzer-sys",
+ "mysten-mldsa-native-rs",
  "once_cell",
  "p256",
  "rand 0.8.8",
@@ -1259,9 +1260,9 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "mysten-mldsa-native-rs"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55f032af88096efb243ec0437d9d3221e99bd36dccff6b76b2935154b30f3312"
+checksum = "517f745c19cba9e36fd2a98051ceecce73a0c4c1d16d4124b3813e23246f5323"
 dependencies = [
  "cc",
  "cpufeatures",

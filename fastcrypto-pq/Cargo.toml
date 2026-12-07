@@ -14,7 +14,7 @@ publish = false
 fastcrypto = { workspace = true, features = ["copy_key"] }
 fastcrypto-derive.workspace = true
 # The C backend (mldsa-native, pinned as a submodule inside the wrapper)
-mysten-mldsa-native-rs = "0.2.1"
+mysten-mldsa-native-rs = "0.2.2"
 once_cell = "1.17.0"
 rand.workspace = true
 sha2 = "0.10.6"
@@ -27,6 +27,8 @@ zeroize.workspace = true
 # Forwards to the wrapper's verified assembly backends: NEON on aarch64, AVX2 on x86_64
 # behind a runtime CPU probe. Identical signatures either way, roughly 2.5x faster.
 native = ["mysten-mldsa-native-rs/native"]
+# ML-DSA-44. Off by default: it compiles another copy of the C into the wrapper.
+mldsa44 = ["mysten-mldsa-native-rs/mldsa44"]
 
 [dev-dependencies]
 bcs.workspace = true
