@@ -20,8 +20,8 @@ use crate::error::{
 };
 use crate::serde_helpers::BytesRepresentation;
 use crate::traits::{
-    AggregateAuthenticator, AllowedRng, Authenticator, EncodeDecodeBase64, InsecureDefault,
-    KeyPair, Signer, SigningKey, ToFromBytes, VerifyingKey,
+    AggregateAuthenticator, AllowedRng, Authenticator, EncodeDecodeBase64, KeyPair, Signer,
+    SigningKey, ToFromBytes, VerifyingKey,
 };
 use crate::{
     encoding::Base64, encoding::Encoding, error::FastCryptoError,
@@ -155,17 +155,6 @@ macro_rules! define_bls12381 {
         //
         // Custom code for [BLS12381PublicKey].
         //
-
-        // Needed since the current NW implementation requires default public keys.
-        // Note that deserialization of this object will fail if we validate it is a valid public key.
-        impl InsecureDefault for BLS12381PublicKey {
-            fn insecure_default() -> Self {
-                BLS12381PublicKey {
-                    pubkey: blst::PublicKey::default(),
-                    bytes: OnceCell::new(),
-                }
-            }
-        }
 
         serialize_deserialize_with_to_from_bytes!(BLS12381PublicKey, $pk_length);
         generate_bytes_representation!(BLS12381PublicKey, { $pk_length }, BLS12381PublicKeyAsBytes);

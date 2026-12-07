@@ -44,8 +44,8 @@ use fastcrypto::{
     error::FastCryptoError,
     impl_base64_display_fmt,
     traits::{
-        AllowedRng, Authenticator, EncodeDecodeBase64, InsecureDefault, KeyPair, Signer,
-        SigningKey, ToFromBytes, VerifyingKey,
+        AllowedRng, Authenticator, EncodeDecodeBase64, KeyPair, Signer, SigningKey, ToFromBytes,
+        VerifyingKey,
     },
 };
 use fastcrypto::{generate_bytes_representation, serialize_deserialize_with_to_from_bytes};
@@ -289,12 +289,6 @@ impl ToFromBytes for MLDSA65PublicKey {
         mldsa::VerifyingKey::from_bytes(bytes)
             .map(MLDSA65PublicKey)
             .map_err(|_| InvalidInput)
-    }
-}
-
-impl InsecureDefault for MLDSA65PublicKey {
-    fn insecure_default() -> Self {
-        MLDSA65PublicKey::from_bytes(&[0u8; MLDSA65_PUBLIC_KEY_LENGTH]).unwrap()
     }
 }
 
