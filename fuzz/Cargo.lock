@@ -895,6 +895,7 @@ dependencies = [
  "hex-literal",
  "k256",
  "libfuzzer-sys",
+ "mysten-mldsa-native-rs",
  "once_cell",
  "p256",
  "rand 0.8.8",

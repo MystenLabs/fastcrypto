@@ -24,13 +24,15 @@ curve25519-dalek = "4.1.3"
 # Used with p256 as an oracle for secp256r1 public key recovery.
 ecdsa = { version = "0.16.9", features = ["verifying"] }
 fastcrypto = { path = "../fastcrypto", features = ["experimental"] }
-fastcrypto-pq = { path = "../fastcrypto-pq", features = ["native"] }
+fastcrypto-pq = { path = "../fastcrypto-pq", features = ["native", "mldsa44"] }
 hex-literal = "0.4.1"
 # k256 is an independent secp256k1 implementation that the secp256k1 targets compare with. Same
 # version as the dev-dependency of fastcrypto: unlike later versions, its recovery accepts high-s
 # signatures, like fastcrypto and Ethereum.
 k256 = { version = "0.11.6", features = ["ecdsa", "keccak256", "sha256"] }
 libfuzzer-sys = "0.4"
+# Signs the fixed ML-DSA-44 signature with fixed randomness, which fastcrypto-pq does not expose.
+mysten-mldsa-native-rs = "0.2.2"
 once_cell = "1.17.0"
 # Independent P-256 ECDSA implementation, used as an oracle for decoding and verification.
 p256 = { version = "0.13.2", features = ["ecdsa"] }
@@ -168,6 +170,13 @@ bench = false
 [[bin]]
 name = "ristretto255_group_ops"
 path = "fuzz_targets/ristretto255_group_ops.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mldsa44_verify"
+path = "fuzz_targets/mldsa44_verify.rs"
 test = false
 doc = false
 bench = false
