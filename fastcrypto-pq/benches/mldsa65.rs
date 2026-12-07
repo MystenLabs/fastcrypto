@@ -30,6 +30,8 @@ mod mldsa65_benches {
         let keypair = MLDSA65KeyPair::generate(&mut csprng);
         let public_key = keypair.public().clone();
         let signature = keypair.sign(&msg);
+        // Fail on a broken fixture rather than time a rejection.
+        public_key.verify(&msg, &signature).unwrap();
 
         let mut group: BenchmarkGroup<_> = c.benchmark_group("Verify");
         group.bench_function("MLDSA65", move |b| {
@@ -44,8 +46,8 @@ mod mldsa65_benches {
             b.iter(|| MLDSA65KeyPair::generate(&mut csprng))
         });
 
-        // Parsing a private key only stores the 32-byte seed: the FIPS 204 key expansion runs on
-        // first use, e.g. the first signature.
+        // Parsing a private key only stores the 32-byte seed: the seed expands when we derive the
+        // public key or build the keypair.
         let mut csprng2: ThreadRng = thread_rng();
         let seed = MLDSA65KeyPair::generate(&mut csprng2).as_ref().to_vec();
         group.bench_function("MLDSA65 private key from bytes", move |b| {
