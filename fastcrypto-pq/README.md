@@ -80,6 +80,9 @@ repository; the sphincs module's tests live inline with the module.
 # ML-DSA-65: sign, verify, key generation, serde
 cargo bench -p fastcrypto-pq --features native --bench mldsa65
 
+# ML-DSA-44: the same
+cargo bench -p fastcrypto-pq --features native,mldsa44 --bench mldsa44
+
 # WOTS+ one-time signatures across parameter sets
 cargo bench -p fastcrypto-pq --bench winternitz_ots
 ```
