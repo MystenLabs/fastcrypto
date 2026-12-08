@@ -107,7 +107,9 @@ jobs:
           workspaces: fuzz -> target
           key: fuzz
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@cargo-fuzz
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # pin@v2.90.17
+        with:
+          tool: cargo-fuzz
       - name: Build fuzz targets
         working-directory: fuzz
         run: cargo +nightly fuzz build --no-cfg-fuzzing
