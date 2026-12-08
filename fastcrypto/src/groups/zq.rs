@@ -56,7 +56,6 @@ impl<const Q: u32> FromXof for Zq32<Q> {
         [b'Z', b'Q', b'3', b'2', q[0], q[1], q[2], q[3]]
     };
 
-    /// Samples little-endian u32s and rejects values that are not below `Q`.
     fn from_xof(reader: &mut impl std::io::Read) -> std::io::Result<Self> {
         loop {
             let mut bytes = [0u8; 4];
