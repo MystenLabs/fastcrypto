@@ -460,11 +460,11 @@ fn test_lthash() {
     // Test regression
     assert_eq!(
         check1.digest().as_ref(),
-        hex::decode("8c53120f43ff7087b455ba2aeec8bdec0b64588f7b5cddfb1c981beaeecef93a").unwrap()
+        hex::decode("b5594d8a260ab62d2a9ec066302d77ce3aa3011be5c2ed6dd241d06d73c17621fdb8fc7e4fddcab14f8425625d593a75b31359ea4dbebc2f372be60486e077e1").unwrap()
     );
     assert_eq!(
         accumulator.digest().as_ref(),
-        hex::decode("cf43673eec87806812b2b045318bef717c0bd295dd1a8163795e5f3e6045d8c5").unwrap()
+        hex::decode("9d1d33ff536da9e967c62b1b3a25bf371f9ec8c0fdcfb334f34c4c52d064f5dc1f8074b49af10e17c8f0d8e22829a690a5f24ffb4ea4e4be644fb826f159e5e8").unwrap()
     );
 
     // Hashing the same elements should give the same hash
@@ -508,12 +508,12 @@ fn test_lthash() {
     let accumulator4 = LtHashQ32::default();
     assert_ne!(accumulator, accumulator4);
     assert_ne!(accumulator.digest(), accumulator4.digest());
-    // The default digest is the Sha256 hash of the encoding of the zero vector
-    assert_eq!(accumulator4.digest(), Sha256::digest([0u8; 4 * 1024]));
+    // The default digest is the Sha512 hash of the encoding of the zero vector
+    assert_eq!(accumulator4.digest(), Sha512::digest([0u8; 4 * 1024]));
     // Test regression of default
     assert_eq!(
         accumulator4.digest().as_ref(),
-        hex::decode("ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7").unwrap()
+        hex::decode("2d23913d3759ef01704a86b4bee3ac8a29002313ecc98a7424425a78170f219577822fd77e4ae96313547696ad7d5949b58e12d5063ef2ee063b595740a3a12d").unwrap()
     );
 }
 

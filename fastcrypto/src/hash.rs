@@ -22,6 +22,7 @@ use generic_array::GenericArray;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use std::fmt;
+use std::marker::PhantomData;
 use std::ops::{AddAssign, SubAssign};
 
 use crate::encoding::{Base64, Encoding};
@@ -245,18 +246,47 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
 }
 
 /// A multiset hash computed as the sum of the hashes of the items in a group. The digest is the
-/// Sha256 hash of the bincode serialization of the sum.
+/// `H` hash of the bincode serialization of the sum.
 ///
 /// The security depends entirely on `T`, and small groups give no collision resistance. Only
 /// [EllipticCurveMultisetHash] and [LtHashQ32] have been analysed.
-#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HomomorphicMultisetHash<T> {
+#[derive(Serialize, Deserialize)]
+pub struct HomomorphicMultisetHash<T, H> {
     accumulator: T,
+    #[serde(skip)]
+    hash_function: PhantomData<H>,
 }
 
-impl<T> MultisetHash<32> for HomomorphicMultisetHash<T>
+impl<T: Default, H> Default for HomomorphicMultisetHash<T, H> {
+    fn default() -> Self {
+        Self {
+            accumulator: T::default(),
+            hash_function: PhantomData,
+        }
+    }
+}
+
+impl<T: Clone, H> Clone for HomomorphicMultisetHash<T, H> {
+    fn clone(&self) -> Self {
+        Self {
+            accumulator: self.accumulator.clone(),
+            hash_function: PhantomData,
+        }
+    }
+}
+
+impl<T: PartialEq, H> PartialEq for HomomorphicMultisetHash<T, H> {
+    fn eq(&self, other: &Self) -> bool {
+        self.accumulator == other.accumulator
+    }
+}
+
+impl<T: Eq, H> Eq for HomomorphicMultisetHash<T, H> {}
+
+impl<T, H, const DIGEST_LENGTH: usize> MultisetHash<DIGEST_LENGTH> for HomomorphicMultisetHash<T, H>
 where
     T: HashToGroupElement + AddAssign + SubAssign + Clone + Eq + Serialize,
+    H: HashFunction<DIGEST_LENGTH>,
 {
     fn insert<Data: AsRef<[u8]>>(&mut self, item: Data) {
         self.accumulator += T::hash_to_group_element(item.as_ref());
@@ -270,9 +300,9 @@ where
         self.accumulator -= T::hash_to_group_element(item.as_ref());
     }
 
-    fn digest(&self) -> Digest<32> {
+    fn digest(&self) -> Digest<DIGEST_LENGTH> {
         let serialized = &bincode::serialize(&self.accumulator).unwrap();
-        Sha256::digest(serialized)
+        H::digest(serialized)
     }
 }
 
@@ -289,7 +319,7 @@ where
 ///
 /// An element may be removed more times than it was inserted, which gives it a negative
 /// multiplicity.
-pub type EllipticCurveMultisetHash = HomomorphicMultisetHash<RistrettoPoint>;
+pub type EllipticCurveMultisetHash = HomomorphicMultisetHash<RistrettoPoint, Sha256>;
 
 impl Debug for EllipticCurveMultisetHash {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -304,7 +334,10 @@ impl Debug for EllipticCurveMultisetHash {
 ///
 /// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
 /// is up to the caller to ensure this.
-pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>>;
+///
+/// The digest is the Sha512 hash of the sum, so digests are 64 bytes long. With 32-byte digests, a
+/// generic collision search on the digest would need only about 2^85 quantum queries.
+pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>, Sha512>;
 
 impl Debug for LtHashQ32 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

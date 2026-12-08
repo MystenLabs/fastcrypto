@@ -7,7 +7,11 @@ mod multiset_hash_benches {
     use criterion::*;
     use fastcrypto::hash::{EllipticCurveMultisetHash, LtHashQ32, MultisetHash};
 
-    fn bench<H: MultisetHash<32> + Default + Clone, M: measurement::Measurement>(
+    fn bench<
+        const DIGEST_LENGTH: usize,
+        H: MultisetHash<DIGEST_LENGTH> + Default + Clone,
+        M: measurement::Measurement,
+    >(
         name: &str,
         items: &[[u8; 32]],
         group: &mut BenchmarkGroup<M>,
@@ -38,8 +42,8 @@ mod multiset_hash_benches {
     fn multiset_hash(c: &mut Criterion) {
         let items: Vec<[u8; 32]> = (0..1000).map(|_| rand::random()).collect();
         let mut group = c.benchmark_group("MultisetHash");
-        bench::<EllipticCurveMultisetHash, _>("ECMH", &items, &mut group);
-        bench::<LtHashQ32, _>("LtHashQ32", &items, &mut group);
+        bench::<32, EllipticCurveMultisetHash, _>("ECMH", &items, &mut group);
+        bench::<64, LtHashQ32, _>("LtHashQ32", &items, &mut group);
     }
 
     criterion_group! {
