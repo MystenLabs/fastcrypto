@@ -51,9 +51,8 @@ impl<T: FromXof, const N: usize> HashToGroupElement for VectorGroup<T, N> {
     /// Elements are sampled one at a time from SHAKE256 of the BCS serialization of the tuple
     /// (domain separation tag, `N` as a u64, element tag, message).
     fn hash_to_group_element(msg: &[u8]) -> Self {
-        let input = bcs::to_bytes(&(DST, N as u64, T::TAG, msg)).expect("serialization succeeds");
         let mut xof = sha3::Shake256::default();
-        xof.update(&input);
+        xof.update(&bcs::to_bytes(&(DST, N as u64, T::TAG, msg)).expect("serialization succeeds"));
         let mut reader = xof.finalize_xof();
         Self {
             elements: std::array::from_fn(|_| {
