@@ -311,11 +311,8 @@ impl Debug for EllipticCurveMultisetHash {
 /// because [Ding et al.](https://eprint.iacr.org/2026/2083) break power-of-two moduli and recommend
 /// large primes.
 ///
-/// Collision resistance is analysed for sets, where every element has multiplicity zero or one. A
-/// collision between two multisets in which no element has multiplicity above `B` gives a solution
-/// to SIS with coefficients bounded by `B`, and this problem becomes easier as `B` grows. Inserting
-/// the same element 2^32 - 5 times gives the same hash as not inserting it. Callers must therefore
-/// keep every multiplicity at zero or one, and must check this if the inputs are untrusted.
+/// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
+/// is up to the caller to ensure this.
 pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>>;
 
 impl Debug for LtHashQ32 {
