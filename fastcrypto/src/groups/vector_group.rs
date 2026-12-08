@@ -3,7 +3,7 @@
 
 //! Vectors of group elements with element-wise addition.
 
-use crate::groups::{HashToGroupElement, RejectionSample};
+use crate::groups::{FromXof, HashToGroupElement};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use sha3::digest::{ExtendableOutput, Update};
@@ -47,7 +47,7 @@ impl<T: SubAssign, const N: usize> SubAssign for VectorGroup<T, N> {
 /// Domain separation tag for [VectorGroup::hash_to_group_element].
 const DST: &[u8] = b"FASTCRYPTO_VECTOR_GROUP_SHAKE256";
 
-impl<T: RejectionSample, const N: usize> HashToGroupElement for VectorGroup<T, N> {
+impl<T: FromXof, const N: usize> HashToGroupElement for VectorGroup<T, N> {
     /// Elements are sampled one at a time from SHAKE256 of the domain separation tag, the length
     /// `N`, the length of the element tag, the element tag and the message. Lengths are
     /// little-endian u64s.
@@ -61,7 +61,7 @@ impl<T: RejectionSample, const N: usize> HashToGroupElement for VectorGroup<T, N
         let mut reader = xof.finalize_xof();
         Self {
             elements: std::array::from_fn(|_| {
-                T::sample(&mut reader).expect("SHAKE256 output is unbounded")
+                T::from_xof(&mut reader).expect("SHAKE256 output is unbounded")
             }),
         }
     }

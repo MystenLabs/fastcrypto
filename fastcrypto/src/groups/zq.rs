@@ -4,7 +4,7 @@
 //! Integers modulo `Q`.
 
 use crate::error::FastCryptoError;
-use crate::groups::RejectionSample;
+use crate::groups::FromXof;
 use serde::{Deserialize, Serialize};
 use std::ops::{AddAssign, SubAssign};
 
@@ -58,12 +58,12 @@ impl<const Q: u32> Zq32<Q> {
     };
 }
 
-impl<const Q: u32> RejectionSample for Zq32<Q> {
+impl<const Q: u32> FromXof for Zq32<Q> {
     /// The bytes `ZQ32` followed by `Q` as a little-endian u32.
     const DST: &'static [u8] = &Self::TAG;
 
     /// Samples little-endian u32s and rejects values that are not below `Q`.
-    fn sample<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+    fn from_xof(reader: &mut impl std::io::Read) -> std::io::Result<Self> {
         loop {
             let mut bytes = [0u8; 4];
             reader.read_exact(&mut bytes)?;
@@ -179,14 +179,14 @@ mod tests {
         bytes.extend_from_slice(&(Q + 1).to_le_bytes());
 
         let mut reader = bytes.as_slice();
-        assert_eq!(Z::sample(&mut reader).unwrap(), z(Q - 1));
-        assert_eq!(Z::sample(&mut reader).unwrap(), z(0));
-        assert!(Z::sample(&mut reader).is_err());
+        assert_eq!(Z::from_xof(&mut reader).unwrap(), z(Q - 1));
+        assert_eq!(Z::from_xof(&mut reader).unwrap(), z(0));
+        assert!(Z::from_xof(&mut reader).is_err());
     }
 
     #[test]
     fn test_rejection_sample_short_read() {
         let mut reader: &[u8] = &[1, 2, 3];
-        assert!(Z::sample(&mut reader).is_err());
+        assert!(Z::from_xof(&mut reader).is_err());
     }
 }
