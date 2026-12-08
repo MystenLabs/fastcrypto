@@ -31,8 +31,6 @@ impl<const Q: u32> From<Zq32<Q>> for u32 {
 }
 
 impl<const Q: u32> AddAssign for Zq32<Q> {
-    /// Both inputs are below `Q`, so the sum is below 2Q and at most one subtraction of `Q` is
-    /// needed.
     fn add_assign(&mut self, other: Self) {
         let (mut s, overflow) = self.0.overflowing_add(other.0);
         // Without overflow, the result is s - Q if s >= Q. With overflow, the sum is s + 2^32 and
