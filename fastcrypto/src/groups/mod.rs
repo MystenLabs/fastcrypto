@@ -130,8 +130,8 @@ pub trait HashToGroupElement {
 
 /// Trait for types that can be sampled from the output of an extendable-output function (XOF).
 pub trait FromXof: Sized {
-    /// Domain separation tag identifying the type and its parameters.
-    const DST: &'static [u8];
+    /// Bytes that identify the type and its parameters.
+    const TAG: &'static [u8];
 
     /// Samples an element from the given reader. The sample is only uniformly distributed if the
     /// reader outputs uniformly random bytes. Returns an error if the reader runs out of bytes.

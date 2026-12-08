@@ -55,8 +55,8 @@ impl<T: FromXof, const N: usize> HashToGroupElement for VectorGroup<T, N> {
         let mut xof = sha3::Shake256::default();
         xof.update(DST);
         xof.update(&(N as u64).to_le_bytes());
-        xof.update(&(T::DST.len() as u64).to_le_bytes());
-        xof.update(T::DST);
+        xof.update(&(T::TAG.len() as u64).to_le_bytes());
+        xof.update(T::TAG);
         xof.update(msg);
         let mut reader = xof.finalize_xof();
         Self {
