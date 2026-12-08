@@ -128,8 +128,7 @@ pub trait HashToGroupElement {
     fn hash_to_group_element(msg: &[u8]) -> Self;
 }
 
-/// Trait for types that can be sampled from the output of an extendable-output function (XOF) such
-/// as SHAKE256.
+/// Trait for types that can be sampled from the output of an extendable-output function (XOF).
 pub trait FromXof: Sized {
     /// Domain separation tag identifying the type and its parameters.
     const DST: &'static [u8];
