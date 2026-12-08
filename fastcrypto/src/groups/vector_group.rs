@@ -74,18 +74,14 @@ mod tests {
 
     const Q: u32 = 0xFFFF_FFFB;
 
-    /// The LtHashQ32 digest is the Sha256 hash of the bincode serialization of a
-    /// `VectorGroup<Zq32<Q>, 1024>`. This test fails if bincode stops encoding this type as the
-    /// elements in order, each as a little-endian u32, with no length prefix.
+    /// Regression test for [VectorGroup::hash_to_group_element] and the bincode serialization of its
+    /// output. The LtHashQ32 digest depends on both.
     #[test]
-    fn test_bincode_encoding() {
-        // The values include 0 and values that use all four bytes, so the test also detects a
-        // change to big-endian or variable-length integers.
-        let values: [u32; 1024] = std::array::from_fn(|i| ((i as u32) << 22) | i as u32);
-        let vector = VectorGroup::<Zq32<Q>, 1024> {
-            elements: values.map(|v| Zq32::try_from(v).unwrap()),
-        };
-        let expected: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert_eq!(bincode::serialize(&vector).unwrap(), expected);
+    fn test_hash_to_group_element_regression() {
+        let element = VectorGroup::<Zq32<Q>, 8>::hash_to_group_element(b"Hello");
+        assert_eq!(
+            hex::encode(bincode::serialize(&element).unwrap()),
+            "12c6b92fa7d8432c77843074d537d2cdfae3b080164ca29ceac4e74a8d69f7d8"
+        );
     }
 }
