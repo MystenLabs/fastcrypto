@@ -314,13 +314,8 @@ impl Debug for EllipticCurveMultisetHash {
 /// Collision resistance is analysed for sets, where every element has multiplicity zero or one. A
 /// collision between two multisets in which no element has multiplicity above `B` gives a solution
 /// to SIS with coefficients bounded by `B`, and this problem becomes easier as `B` grows. Inserting
-/// the same element 2^32 - 5 times gives the same hash as not inserting it. Callers must keep
-/// multiplicities small, and must enforce a bound on them if the inputs are untrusted.
-///
-/// Removing an element that was not inserted gives it multiplicity -1. A collision between two
-/// states with multiplicities in {-1, 0, 1} gives a solution with coefficients bounded by 2, not 1.
-/// Callers should only remove elements that they inserted, and should reject duplicate elements in
-/// untrusted inputs.
+/// the same element 2^32 - 5 times gives the same hash as not inserting it. Callers must therefore
+/// keep every multiplicity at zero or one, and must check this if the inputs are untrusted.
 pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>>;
 
 impl Debug for LtHashQ32 {
