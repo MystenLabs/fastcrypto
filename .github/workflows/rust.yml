@@ -110,9 +110,11 @@ jobs:
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # pin@v2.90.17
         with:
           tool: cargo-fuzz
+      # Prebuilt cargo-fuzz is a musl binary whose default --target is x86_64-unknown-linux-musl,
+      # which lacks an installed std/core and ASAN support; pass the host gnu target explicitly.
       - name: Build fuzz targets
         working-directory: fuzz
-        run: cargo +nightly fuzz build --no-cfg-fuzzing
+        run: cargo +nightly fuzz build --no-cfg-fuzzing --target x86_64-unknown-linux-gnu
       # Run targets concurrently up to the runner's core count (30s per target).
       # Long runs of the fuzz targets happen elsewhere.
       - name: Run fuzz targets
@@ -125,7 +127,8 @@ jobs:
               wait -n || true
             done
             (
-              cargo +nightly fuzz run --no-cfg-fuzzing "$target" -- -max_total_time=30 > "$RUNNER_TEMP/$target.log" 2>&1
+              set +e
+              cargo +nightly fuzz run --no-cfg-fuzzing --target x86_64-unknown-linux-gnu "$target" -- -max_total_time=30 > "$RUNNER_TEMP/$target.log" 2>&1
               echo $? > "$RUNNER_TEMP/$target.exit"
             ) &
           done
