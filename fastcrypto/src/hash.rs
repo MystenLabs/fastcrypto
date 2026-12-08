@@ -237,10 +237,6 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
     // same. Moreover, since none of the values of m_x in the new sets are negative,
     // we can conclude that no item was removed more times than it was inserted in
     // the new sets.
-    // The new sets can have larger multiplicities than the original ones. If m_x is
-    // -1 in one set and 1 in the other, it becomes 0 and 2. For hashes whose security
-    // depends on a bound on the multiplicities, such as LtHashQ32, removing an item
-    // that was not inserted therefore doubles the bound that the analysis must cover.
     /// Remove an element from this hash function.
     fn remove<Data: AsRef<[u8]>>(&mut self, item: Data);
 
