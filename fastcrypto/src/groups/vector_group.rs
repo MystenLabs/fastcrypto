@@ -48,16 +48,12 @@ impl<T: SubAssign, const N: usize> SubAssign for VectorGroup<T, N> {
 const DST: &[u8] = b"FASTCRYPTO_VECTOR_GROUP_SHAKE256";
 
 impl<T: FromXof, const N: usize> HashToGroupElement for VectorGroup<T, N> {
-    /// Elements are sampled one at a time from SHAKE256 of the domain separation tag, the length
-    /// `N`, the length of the element tag, the element tag and the message. Lengths are
-    /// little-endian u64s.
+    /// Elements are sampled one at a time from SHAKE256 of the BCS serialization of the tuple
+    /// (domain separation tag, `N` as a u64, element tag, message).
     fn hash_to_group_element(msg: &[u8]) -> Self {
+        let input = bcs::to_bytes(&(DST, N as u64, T::TAG, msg)).expect("serialization succeeds");
         let mut xof = sha3::Shake256::default();
-        xof.update(DST);
-        xof.update(&(N as u64).to_le_bytes());
-        xof.update(&(T::TAG.len() as u64).to_le_bytes());
-        xof.update(T::TAG);
-        xof.update(msg);
+        xof.update(&input);
         let mut reader = xof.finalize_xof();
         Self {
             elements: std::array::from_fn(|_| {
@@ -79,14 +75,14 @@ mod tests {
         let element = VectorGroup::<Zq32<0xFFFF_FFFB>, 8>::hash_to_group_element(b"Hello");
         assert_eq!(
             hex::encode(bincode::serialize(&element).unwrap()),
-            "12c6b92fa7d8432c77843074d537d2cdfae3b080164ca29ceac4e74a8d69f7d8"
+            "c2954c29f2d838375afc0b595f2a7798d5489d461343995766a8d55caaf4fe37"
         );
 
         let element =
             VectorGroup::<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 4>::hash_to_group_element(b"Hello");
         assert_eq!(
             hex::encode(bincode::serialize(&element).unwrap()),
-            "e9e079de2028cf145ecb2d5a92901b5819b17a70d11460e29a457b5e737c66ed"
+            "851e6b5b5021d3bd17a6a7551e1705f05b15bd85be5f4ec44dcd2741aa687d87"
         );
     }
 }

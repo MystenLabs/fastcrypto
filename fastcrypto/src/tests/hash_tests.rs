@@ -460,11 +460,11 @@ fn test_lthash() {
     // Test regression
     assert_eq!(
         check1.digest().as_ref(),
-        hex::decode("ff6ff6d8bc2b5a18a8bafa5f4fde1e9d9c517a59635d31c75ef4de34f8be6cfaf88d381b00c6c4780ab88803e45a850f487071d6ce1b9b767b41293d7628061c").unwrap()
+        hex::decode("7915290fe1a84ae35d40498fa2a6ded6922a72e90b94ab8952fbf2850d7fd1d60b6e7ef53df9a081322ac9b0eed23e9aed2006eb82a0d12bf84eaccabecf26e9").unwrap()
     );
     assert_eq!(
         accumulator.digest().as_ref(),
-        hex::decode("66482c5a6e2d54a07478cc92667074dfadfe84c6c2c64f5554b11573567a2edd43eeee5bd85ed364aaf08c10b667a3ebcb22d37c43def7f70821b565a538dbb6").unwrap()
+        hex::decode("cdc5ff81cd38b60e0840c9ee8885e2b86922c48d60e8c6cf369d0ebdfcdd62d0b7a9c6bfa9faff92af3ff4beb1bd5025f89d890cf82630a5bda2e890c98880c5").unwrap()
     );
 
     // Hashing the same elements should give the same hash
@@ -544,11 +544,11 @@ fn test_lthash64() {
     // Test regression
     assert_eq!(
         check1.digest().as_ref(),
-        hex::decode("ebc3915fd60278e5ebda2541dcbf94f5e6be81d0ca12fd415e196da6c6cf8f6b36d15ef56c9af0da9808ab6beb444df95c008f3ea983aef7f573217576e79c44").unwrap()
+        hex::decode("25b1193384dbce29418b9371a95984dd73a0b312dab7d612ca569e0561e0e7049f1e7a44b9cf7d9f04e54b486bd00cf0dfbce3060f379c049f38d6faeab2aa07").unwrap()
     );
     assert_eq!(
         accumulator.digest().as_ref(),
-        hex::decode("dd6bf3e38cc44999596b6b3afe05be3768524ae85fef81c0b67d6f70c410c561ca8e5babca9e8c97c8561f0de354ba219565f856d96f6c4bcad054f521028cd8").unwrap()
+        hex::decode("ced0a0298d11dbe0ef4f55a670cbdd20535af09070c204b9049109ef02111d189358daa4fc8354012e0fbe88a13839653175b4ac1a81b83823f024ebad348cc0").unwrap()
     );
 
     // The order doesn't matter, and union and remove are consistent with insert
