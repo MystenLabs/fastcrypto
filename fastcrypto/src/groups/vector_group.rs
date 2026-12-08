@@ -6,6 +6,7 @@
 use crate::groups::{HashToGroupElement, RejectionSample};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
+use sha3::digest::{ExtendableOutput, Update};
 use std::ops::{AddAssign, SubAssign};
 
 /// A vector of `N` elements of `T` with element-wise addition and subtraction.
@@ -51,8 +52,6 @@ impl<T: RejectionSample, const N: usize> HashToGroupElement for VectorGroup<T, N
     /// `N`, the length of the element tag, the element tag and the message. Lengths are
     /// little-endian u64s.
     fn hash_to_group_element(msg: &[u8]) -> Self {
-        use sha3::digest::{ExtendableOutput, Update};
-
         let mut xof = sha3::Shake256::default();
         xof.update(DST);
         xof.update(&(N as u64).to_le_bytes());
