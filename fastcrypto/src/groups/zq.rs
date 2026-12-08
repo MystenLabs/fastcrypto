@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::ops::{AddAssign, SubAssign};
 
 /// An integer modulo `Q`, stored as a reduced `u32`.
+///
+/// `Q` must be close to 2^32. [FromXof::from_xof] reads a `u32` and rejects it if it is not below
+/// `Q`, so it reads 2^32 / `Q` words per element on average.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
 pub struct Zq32<const Q: u32>(u32);

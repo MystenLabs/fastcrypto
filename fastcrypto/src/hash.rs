@@ -224,8 +224,9 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
     /// Add all the elements of another hash function into this hash function.
     fn union(&mut self, other: &Self);
 
-    /// Remove an element from this hash function. An element may be removed more times than it was
-    /// inserted, which gives it a negative multiplicity.
+    /// Remove an element from this hash function. Whether an element may be removed more times than
+    /// it was inserted depends on the implementation, so see the documentation of the implementing
+    /// type.
     fn remove<Data: AsRef<[u8]>>(&mut self, item: Data);
 
     /// Remove multiple items from this hash function.
@@ -245,6 +246,9 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
 
 /// A multiset hash computed as the sum of the hashes of the items in a group. The digest is the
 /// Sha256 hash of the bincode serialization of the sum.
+///
+/// The security depends entirely on `T`, and small groups such as `VectorGroup<Zq32<Q>, 8>` give no
+/// collision resistance. Only [EllipticCurveMultisetHash] and [LtHashQ32] have been analysed.
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomomorphicMultisetHash<T> {
     accumulator: T,
@@ -282,6 +286,10 @@ where
 /// Under the hood, it uses a Ristretto-flavoured Elligator 2 map to map a Sha512 hash of the provided
 /// data into points in the Ristretto group, and Sha256 to construct a digest from a serialization of
 /// the resulting RistrettoPoint, so digests are 32 bytes long.
+///
+/// An element may be removed more times than it was inserted, which gives it a negative
+/// multiplicity. This does not affect collision resistance: adding the same multiset to both sides
+/// of a collision gives a collision between multisets with non-negative multiplicities.
 pub type EllipticCurveMultisetHash = HomomorphicMultisetHash<RistrettoPoint>;
 
 impl Debug for EllipticCurveMultisetHash {
@@ -292,8 +300,8 @@ impl Debug for EllipticCurveMultisetHash {
 
 /// `LtHashQ32` is a lattice-based multiset hash ([Lewi et al.](https://eprint.iacr.org/2019/227)) over
 /// vectors of 1024 integers modulo 2^32 - 5, the largest prime below 2^32. The modulus is prime
-/// because [Ding et al.](https://eprint.iacr.org/2026/2083) break power-of-two moduli and recommend
-/// large primes.
+/// because [Ding et al.](https://eprint.iacr.org/2026/2083) give collision attacks on LtHash with
+/// power-of-two moduli that exploit the 2-adic structure.
 ///
 /// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
 /// is up to the caller to ensure this.
