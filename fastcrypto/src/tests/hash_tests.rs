@@ -4,7 +4,7 @@
 use crate::groups::ristretto255::RistrettoPoint;
 use crate::groups::HashToGroupElement;
 use crate::hash::{
-    Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, LtHashQ32,
+    Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, LtHashQ32, LtHashQ64,
     MultisetHash, ReverseWrapper, Sha256, Sha3_256, Sha3_512, Sha512,
 };
 use crate::keccak_reference::{keccak, KECCAK_PADDING, SHA3_PADDING};
@@ -531,6 +531,60 @@ fn test_lthash_serde() {
     let mut bytes = bytes;
     bytes[..4].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(bcs::from_bytes::<LtHashQ32>(&bytes).is_err());
+}
+
+#[test]
+fn test_lthash64() {
+    let mut accumulator = LtHashQ64::default();
+    accumulator.insert(b"Hello");
+    let check1 = accumulator.clone();
+    accumulator.insert(b"World");
+    assert_ne!(check1, accumulator);
+
+    // Test regression
+    assert_eq!(
+        check1.digest().as_ref(),
+        hex::decode("4c093786b121044d675a29b85df4a08347666466daad097a5d599d7c949ff620d55073cc4cd0f53ccf3606d5a90f4064a4d1831a8cd4b379e025be2a3bc7bb15").unwrap()
+    );
+    assert_eq!(
+        accumulator.digest().as_ref(),
+        hex::decode("e4e985650f323f8bc05a3cde0e2735082126fe1edb10004e78b6d7f3502bd8c167725db041db358e51cc7addd8da3e4ee4b2ad4288a2be2101a971f93f5e157c").unwrap()
+    );
+
+    // The order doesn't matter, and union and remove are consistent with insert
+    let mut accumulator2 = LtHashQ64::default();
+    accumulator2.insert(b"World");
+    accumulator2.union(&check1);
+    assert_eq!(accumulator, accumulator2);
+    accumulator2.insert(b"!");
+    assert_ne!(accumulator, accumulator2);
+    accumulator2.remove(b"!");
+    assert_eq!(accumulator, accumulator2);
+    accumulator2.remove_all([b"Hello", b"World"]);
+    assert_eq!(accumulator2, LtHashQ64::default());
+
+    // The default digest is the Sha512 hash of the encoding of the zero vector
+    let default = LtHashQ64::default();
+    assert_eq!(default.digest(), Sha512::digest([0u8; 8 * 1024]));
+    assert_eq!(
+        default.digest().as_ref(),
+        hex::decode("18790c279e0ca614c2b57a215fecc23a6c3d2d308ce77f314378cb2d1b0f413acd3a9cd353aa6da86ec9f51916925c7210f7dfabc0ef726779f8d44f227f03b1").unwrap()
+    );
+}
+
+#[test]
+fn test_lthash64_serde() {
+    let mut accumulator = LtHashQ64::default();
+    accumulator.insert_all([b"Hello", b"World"]);
+    let bytes = bcs::to_bytes(&accumulator).unwrap();
+    assert_eq!(bytes.len(), 8 * 1024);
+    let deserialized: LtHashQ64 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(accumulator, deserialized);
+
+    // Elements that are not reduced modulo Q are rejected
+    let mut bytes = bytes;
+    bytes[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(bcs::from_bytes::<LtHashQ64>(&bytes).is_err());
 }
 
 #[test]

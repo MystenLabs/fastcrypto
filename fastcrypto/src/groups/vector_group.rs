@@ -70,18 +70,23 @@ impl<T: FromXof, const N: usize> HashToGroupElement for VectorGroup<T, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::groups::zq::Zq32;
+    use crate::groups::zq::{Zq32, Zq64};
 
-    const Q: u32 = 0xFFFF_FFFB;
-
-    /// Regression test for [VectorGroup::hash_to_group_element] and the bincode serialization of its
-    /// output. The LtHashQ32 digest depends on both.
+    /// Regression tests for [VectorGroup::hash_to_group_element] and the bincode serialization of
+    /// its output. The LtHashQ32 and LtHashQ64 digests depend on both.
     #[test]
     fn test_hash_to_group_element_regression() {
-        let element = VectorGroup::<Zq32<Q>, 8>::hash_to_group_element(b"Hello");
+        let element = VectorGroup::<Zq32<0xFFFF_FFFB>, 8>::hash_to_group_element(b"Hello");
         assert_eq!(
             hex::encode(bincode::serialize(&element).unwrap()),
             "12c6b92fa7d8432c77843074d537d2cdfae3b080164ca29ceac4e74a8d69f7d8"
+        );
+
+        let element =
+            VectorGroup::<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 4>::hash_to_group_element(b"Hello");
+        assert_eq!(
+            hex::encode(bincode::serialize(&element).unwrap()),
+            "e9e079de2028cf145ecb2d5a92901b5819b17a70d11460e29a457b5e737c66ed"
         );
     }
 }

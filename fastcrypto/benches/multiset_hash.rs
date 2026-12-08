@@ -5,7 +5,7 @@ extern crate criterion;
 
 mod multiset_hash_benches {
     use criterion::*;
-    use fastcrypto::hash::{EllipticCurveMultisetHash, LtHashQ32, MultisetHash};
+    use fastcrypto::hash::{EllipticCurveMultisetHash, LtHashQ32, LtHashQ64, MultisetHash};
 
     fn bench<
         const DIGEST_LENGTH: usize,
@@ -44,6 +44,7 @@ mod multiset_hash_benches {
         let mut group = c.benchmark_group("MultisetHash");
         bench::<32, EllipticCurveMultisetHash, _>("ECMH", &items, &mut group);
         bench::<64, LtHashQ32, _>("LtHashQ32", &items, &mut group);
+        bench::<64, LtHashQ64, _>("LtHashQ64", &items, &mut group);
     }
 
     criterion_group! {

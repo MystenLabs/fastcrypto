@@ -28,7 +28,7 @@ use std::ops::{AddAssign, SubAssign};
 use crate::encoding::{Base64, Encoding};
 use crate::groups::ristretto255::RistrettoPoint;
 use crate::groups::vector_group::VectorGroup;
-use crate::groups::zq::Zq32;
+use crate::groups::zq::{Zq32, Zq64};
 use crate::groups::HashToGroupElement;
 
 /// Represents a digest of `DIGEST_LEN` bytes.
@@ -342,5 +342,20 @@ pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024
 impl Debug for LtHashQ32 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LtHashQ32").finish()
+    }
+}
+
+/// `LtHashQ64` is [LtHashQ32] over vectors of 1024 integers modulo 2^64 - 59, the largest prime
+/// below 2^64. The state is 8 KiB instead of 4 KiB, which gives more margin against attacks on the
+/// lattice problem.
+///
+/// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
+/// is up to the caller to ensure this.
+pub type LtHashQ64 =
+    HomomorphicMultisetHash<VectorGroup<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 1024>, Sha512>;
+
+impl Debug for LtHashQ64 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LtHashQ64").finish()
     }
 }
