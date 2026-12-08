@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::hash::{
-    Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, MultisetHash,
-    ReverseWrapper, Sha256, Sha3_256, Sha3_512, Sha512,
+    Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, LtHashQ32,
+    MultisetHash, ReverseWrapper, Sha256, Sha3_256, Sha3_512, Sha512,
 };
 use crate::keccak_reference::{keccak, KECCAK_PADDING, SHA3_PADDING};
 use crate::test_helpers::random_bytes;
@@ -432,6 +432,93 @@ fn test_accumulator() {
         accumulator4.digest().as_ref(),
         hex::decode("66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925").unwrap()
     );
+}
+
+#[test]
+fn test_lthash() {
+    let mut accumulator = LtHashQ32::default();
+
+    // Two different multisets should give different hashes
+    accumulator.insert(b"Hello");
+    let check1 = accumulator.clone();
+    accumulator.insert(b"World");
+    assert_ne!(check1, accumulator);
+    assert_ne!(check1.digest(), accumulator.digest());
+
+    // Test regression
+    assert_eq!(
+        check1.digest().as_ref(),
+        hex::decode("8c53120f43ff7087b455ba2aeec8bdec0b64588f7b5cddfb1c981beaeecef93a").unwrap()
+    );
+    assert_eq!(
+        accumulator.digest().as_ref(),
+        hex::decode("cf43673eec87806812b2b045318bef717c0bd295dd1a8163795e5f3e6045d8c5").unwrap()
+    );
+
+    // Hashing the same elements should give the same hash
+    let mut accumulator2 = LtHashQ32::default();
+    accumulator2.insert_all([b"Hello", b"World"]);
+    assert_eq!(accumulator, accumulator2);
+    assert_eq!(accumulator.digest(), accumulator2.digest());
+
+    // The order doesn't matter
+    let mut accumulator3 = LtHashQ32::default();
+    accumulator3.insert_all([b"World", b"Hello"]);
+    assert_eq!(accumulator, accumulator3);
+
+    // The union of two accumulators should be equal to if all elements were inserted into a single accumulator
+    let mut accumulator3 = LtHashQ32::default();
+    accumulator3.insert(b"World");
+    accumulator3.union(&check1);
+    assert_eq!(accumulator, accumulator3);
+
+    // Adding one more element will make the hash different
+    accumulator3.insert(b"!");
+    assert_ne!(accumulator, accumulator3);
+
+    // Adding the same element twice should give a different hash
+    accumulator2.insert_all([b"!", b"!"]);
+    assert_ne!(accumulator2, accumulator3);
+
+    // Removing it again should make the hash equal again
+    accumulator3.remove(b"!");
+    assert_eq!(accumulator, accumulator3);
+
+    // Removing all added elements will make the hash equal again
+    accumulator2.remove_all([b"!", b"!"]);
+    assert_eq!(accumulator, accumulator2);
+
+    // Removing all elements gives the empty hash
+    accumulator2.remove_all([b"Hello", b"World"]);
+    assert_eq!(accumulator2, LtHashQ32::default());
+
+    // Compare with default
+    let accumulator4 = LtHashQ32::default();
+    assert_ne!(accumulator, accumulator4);
+    assert_ne!(accumulator.digest(), accumulator4.digest());
+    // The default digest is the Sha256 hash of the encoding of the zero vector
+    assert_eq!(accumulator4.digest(), Sha256::digest([0u8; 4 * 1024]));
+    // Test regression of default
+    assert_eq!(
+        accumulator4.digest().as_ref(),
+        hex::decode("ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7").unwrap()
+    );
+}
+
+#[test]
+fn test_lthash_serde() {
+    let mut accumulator = LtHashQ32::default();
+    accumulator.insert_all([b"Hello", b"World"]);
+    let bytes = bcs::to_bytes(&accumulator).unwrap();
+    assert_eq!(bytes.len(), 4 * 1024);
+    let deserialized: LtHashQ32 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(accumulator, deserialized);
+    assert_eq!(accumulator.digest(), deserialized.digest());
+
+    // Elements that are not reduced modulo Q are rejected
+    let mut bytes = bytes;
+    bytes[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(bcs::from_bytes::<LtHashQ32>(&bytes).is_err());
 }
 
 #[test]

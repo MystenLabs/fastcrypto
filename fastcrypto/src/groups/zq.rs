@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::{AddAssign, SubAssign};
 
 /// An integer modulo `Q`, stored as a reduced `u32`.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
 pub struct Zq32<const Q: u32>(u32);
 
@@ -72,5 +72,121 @@ impl<const Q: u32> RejectionSample for Zq32<Q> {
                 return Ok(Self(value));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const Q: u32 = 0xFFFF_FFFB;
+    type Z = Zq32<Q>;
+
+    fn z(value: u32) -> Z {
+        Z::try_from(value).unwrap()
+    }
+
+    fn add(a: u32, b: u32) -> u32 {
+        let mut x = z(a);
+        x += z(b);
+        x.into()
+    }
+
+    fn sub(a: u32, b: u32) -> u32 {
+        let mut x = z(a);
+        x -= z(b);
+        x.into()
+    }
+
+    fn reference_add(a: u32, b: u32) -> u32 {
+        ((a as u64 + b as u64) % Q as u64) as u32
+    }
+
+    fn reference_sub(a: u32, b: u32) -> u32 {
+        ((a as u64 + Q as u64 - b as u64) % Q as u64) as u32
+    }
+
+    #[test]
+    fn test_try_from() {
+        assert!(Z::try_from(0).is_ok());
+        assert!(Z::try_from(Q - 1).is_ok());
+        assert!(Z::try_from(Q).is_err());
+        assert!(Z::try_from(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn test_add() {
+        // No reduction.
+        assert_eq!(add(1, 2), 3);
+        // The sum equals Q without overflowing a u32.
+        assert_eq!(add(Q - 1, 1), 0);
+        // The sum is in [Q, 2^32) without overflowing a u32.
+        assert_eq!(add(Q - 1, 4), 3);
+        // The sum overflows a u32.
+        assert_eq!(add(Q - 1, Q - 1), Q - 2);
+        // 2^32 mod Q = 5.
+        assert_eq!(add(1 << 31, 1 << 31), 5);
+    }
+
+    #[test]
+    fn test_sub() {
+        assert_eq!(sub(3, 2), 1);
+        assert_eq!(sub(2, 2), 0);
+        // The difference borrows.
+        assert_eq!(sub(0, 1), Q - 1);
+        assert_eq!(sub(0, Q - 1), 1);
+        assert_eq!(sub(1, Q - 1), 2);
+    }
+
+    #[test]
+    fn test_against_reference() {
+        let values = [
+            0,
+            1,
+            2,
+            4,
+            5,
+            (1 << 31) - 1,
+            1 << 31,
+            (1 << 31) + 1,
+            Q - 5,
+            Q - 4,
+            Q - 2,
+            Q - 1,
+        ];
+        for a in values {
+            for b in values {
+                assert_eq!(add(a, b), reference_add(a, b), "{a} + {b}");
+                assert_eq!(sub(a, b), reference_sub(a, b), "{a} - {b}");
+                let mut x = z(a);
+                x += z(b);
+                x -= z(b);
+                assert_eq!(x, z(a), "{a} + {b} - {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_rejection_sample() {
+        let mut bytes = Vec::new();
+        // Q and u32::MAX are rejected, and Q - 1 is accepted.
+        bytes.extend_from_slice(&Q.to_le_bytes());
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(&(Q - 1).to_le_bytes());
+        // 0 is accepted.
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        // Q + 1 is rejected and the reader runs out of bytes.
+        bytes.extend_from_slice(&(Q + 1).to_le_bytes());
+
+        let mut reader = bytes.as_slice();
+        assert_eq!(Z::sample(&mut reader).unwrap(), z(Q - 1));
+        assert_eq!(Z::sample(&mut reader).unwrap(), z(0));
+        assert!(Z::sample(&mut reader).is_err());
+    }
+
+    #[test]
+    fn test_rejection_sample_short_read() {
+        let mut reader: &[u8] = &[1, 2, 3];
+        assert!(Z::sample(&mut reader).is_err());
     }
 }

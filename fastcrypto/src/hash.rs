@@ -237,6 +237,10 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
     // same. Moreover, since none of the values of m_x in the new sets are negative,
     // we can conclude that no item was removed more times than it was inserted in
     // the new sets.
+    // The new sets can have larger multiplicities than the original ones. If m_x is
+    // -1 in one set and 1 in the other, it becomes 0 and 2. For hashes whose security
+    // depends on a bound on the multiplicities, such as LtHashQ32, removing an item
+    // that was not inserted therefore doubles the bound that the analysis must cover.
     /// Remove an element from this hash function.
     fn remove<Data: AsRef<[u8]>>(&mut self, item: Data);
 
@@ -312,6 +316,11 @@ impl Debug for EllipticCurveMultisetHash {
 /// to SIS with coefficients bounded by `B`, and this problem becomes easier as `B` grows. Inserting
 /// the same element 2^32 - 5 times gives the same hash as not inserting it. Callers must keep
 /// multiplicities small, and must enforce a bound on them if the inputs are untrusted.
+///
+/// Removing an element that was not inserted gives it multiplicity -1. A collision between two
+/// states with multiplicities in {-1, 0, 1} gives a solution with coefficients bounded by 2, not 1.
+/// Callers should only remove elements that they inserted, and should reject duplicate elements in
+/// untrusted inputs.
 pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>>;
 
 impl Debug for LtHashQ32 {
