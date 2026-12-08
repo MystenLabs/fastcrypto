@@ -460,11 +460,11 @@ fn test_lthash() {
     // Test regression
     assert_eq!(
         check1.digest().as_ref(),
-        hex::decode("b5594d8a260ab62d2a9ec066302d77ce3aa3011be5c2ed6dd241d06d73c17621fdb8fc7e4fddcab14f8425625d593a75b31359ea4dbebc2f372be60486e077e1").unwrap()
+        hex::decode("ff6ff6d8bc2b5a18a8bafa5f4fde1e9d9c517a59635d31c75ef4de34f8be6cfaf88d381b00c6c4780ab88803e45a850f487071d6ce1b9b767b41293d7628061c").unwrap()
     );
     assert_eq!(
         accumulator.digest().as_ref(),
-        hex::decode("9d1d33ff536da9e967c62b1b3a25bf371f9ec8c0fdcfb334f34c4c52d064f5dc1f8074b49af10e17c8f0d8e22829a690a5f24ffb4ea4e4be644fb826f159e5e8").unwrap()
+        hex::decode("66482c5a6e2d54a07478cc92667074dfadfe84c6c2c64f5554b11573567a2edd43eeee5bd85ed364aaf08c10b667a3ebcb22d37c43def7f70821b565a538dbb6").unwrap()
     );
 
     // Hashing the same elements should give the same hash
@@ -508,12 +508,12 @@ fn test_lthash() {
     let accumulator4 = LtHashQ32::default();
     assert_ne!(accumulator, accumulator4);
     assert_ne!(accumulator.digest(), accumulator4.digest());
-    // The default digest is the Sha512 hash of the encoding of the zero vector
-    assert_eq!(accumulator4.digest(), Sha512::digest([0u8; 4 * 1024]));
+    // The default digest is the Sha3_512 hash of the encoding of the zero vector
+    assert_eq!(accumulator4.digest(), Sha3_512::digest([0u8; 4 * 1024]));
     // Test regression of default
     assert_eq!(
         accumulator4.digest().as_ref(),
-        hex::decode("2d23913d3759ef01704a86b4bee3ac8a29002313ecc98a7424425a78170f219577822fd77e4ae96313547696ad7d5949b58e12d5063ef2ee063b595740a3a12d").unwrap()
+        hex::decode("a86605e7ef28ed75ea27bc86d402c324ee7c9773a42b689f058cf850c92a3424d29a5d9a58584d18b3a116dc9bf4086227ed45e0ed9b53453ab41a699473a811").unwrap()
     );
 }
 
@@ -544,11 +544,11 @@ fn test_lthash64() {
     // Test regression
     assert_eq!(
         check1.digest().as_ref(),
-        hex::decode("4c093786b121044d675a29b85df4a08347666466daad097a5d599d7c949ff620d55073cc4cd0f53ccf3606d5a90f4064a4d1831a8cd4b379e025be2a3bc7bb15").unwrap()
+        hex::decode("ebc3915fd60278e5ebda2541dcbf94f5e6be81d0ca12fd415e196da6c6cf8f6b36d15ef56c9af0da9808ab6beb444df95c008f3ea983aef7f573217576e79c44").unwrap()
     );
     assert_eq!(
         accumulator.digest().as_ref(),
-        hex::decode("e4e985650f323f8bc05a3cde0e2735082126fe1edb10004e78b6d7f3502bd8c167725db041db358e51cc7addd8da3e4ee4b2ad4288a2be2101a971f93f5e157c").unwrap()
+        hex::decode("dd6bf3e38cc44999596b6b3afe05be3768524ae85fef81c0b67d6f70c410c561ca8e5babca9e8c97c8561f0de354ba219565f856d96f6c4bcad054f521028cd8").unwrap()
     );
 
     // The order doesn't matter, and union and remove are consistent with insert
@@ -563,12 +563,12 @@ fn test_lthash64() {
     accumulator2.remove_all([b"Hello", b"World"]);
     assert_eq!(accumulator2, LtHashQ64::default());
 
-    // The default digest is the Sha512 hash of the encoding of the zero vector
+    // The default digest is the Sha3_512 hash of the encoding of the zero vector
     let default = LtHashQ64::default();
-    assert_eq!(default.digest(), Sha512::digest([0u8; 8 * 1024]));
+    assert_eq!(default.digest(), Sha3_512::digest([0u8; 8 * 1024]));
     assert_eq!(
         default.digest().as_ref(),
-        hex::decode("18790c279e0ca614c2b57a215fecc23a6c3d2d308ce77f314378cb2d1b0f413acd3a9cd353aa6da86ec9f51916925c7210f7dfabc0ef726779f8d44f227f03b1").unwrap()
+        hex::decode("060a4295dd1db7e1969cd8d679082993917c2905a37f6d0edb8e444eb4ce20822a0719ae5105c4a7d8130c2ebb5d867f56d6080a0066ac9c7b1a0c1ba8665283").unwrap()
     );
 }
 

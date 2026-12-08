@@ -335,9 +335,10 @@ impl Debug for EllipticCurveMultisetHash {
 /// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
 /// is up to the caller to ensure this.
 ///
-/// The digest is the Sha512 hash of the sum, so digests are 64 bytes long. With 32-byte digests, a
-/// generic collision search on the digest would need only about 2^85 quantum queries.
-pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>, Sha512>;
+/// The digest is the Sha3_512 hash of the sum, so digests are 64 bytes long. With 32-byte digests, a
+/// generic collision search on the digest would need only about 2^85 quantum queries. Sha3_512 uses
+/// the same permutation as the SHAKE256 item hash.
+pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>, Sha3_512>;
 
 impl Debug for LtHashQ32 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -352,7 +353,7 @@ impl Debug for LtHashQ32 {
 /// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
 /// is up to the caller to ensure this.
 pub type LtHashQ64 =
-    HomomorphicMultisetHash<VectorGroup<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 1024>, Sha512>;
+    HomomorphicMultisetHash<VectorGroup<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 1024>, Sha3_512>;
 
 impl Debug for LtHashQ64 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
