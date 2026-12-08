@@ -247,8 +247,8 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
 /// A multiset hash computed as the sum of the hashes of the items in a group. The digest is the
 /// Sha256 hash of the bincode serialization of the sum.
 ///
-/// The security depends entirely on `T`, and small groups such as `VectorGroup<Zq32<Q>, 8>` give no
-/// collision resistance. Only [EllipticCurveMultisetHash] and [LtHashQ32] have been analysed.
+/// The security depends entirely on `T`, and small groups give no collision resistance. Only
+/// [EllipticCurveMultisetHash] and [LtHashQ32] have been analysed.
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomomorphicMultisetHash<T> {
     accumulator: T,
