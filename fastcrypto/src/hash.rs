@@ -288,8 +288,7 @@ where
 /// the resulting RistrettoPoint, so digests are 32 bytes long.
 ///
 /// An element may be removed more times than it was inserted, which gives it a negative
-/// multiplicity. This does not affect collision resistance: adding the same multiset to both sides
-/// of a collision gives a collision between multisets with non-negative multiplicities.
+/// multiplicity.
 pub type EllipticCurveMultisetHash = HomomorphicMultisetHash<RistrettoPoint>;
 
 impl Debug for EllipticCurveMultisetHash {
