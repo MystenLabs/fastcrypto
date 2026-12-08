@@ -26,3 +26,9 @@ digest = "0.10.6"
 bcs = "0.1.4"
 tracing = "0.1.37"
 itertools = "0.12.0"
+
+[profile.dev]
+debug = "limited"
+
+[profile.test]
+debug = "limited"

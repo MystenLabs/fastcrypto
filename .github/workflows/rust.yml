@@ -9,6 +9,10 @@ on:
   # To test a branch on Windows before merging it.
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   # Disable incremental compilation.
@@ -47,9 +51,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        # A Windows runner costs twice as much per minute as a Linux one, so pull requests test
-        # only on Linux. Pushes to main and manual runs test on both.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-ghcloud"]' || '["ubuntu-ghcloud", "windows-ghcloud"]') }}
+        # Use free standard runners on this public repo (ubuntu-24.04 instead of ubuntu-latest
+        # to avoid the ubuntu-26.04 GCC AVX2 build issue in mysten-mldsa-native-rs).
+        # Pushes to main and manual runs also test on Windows.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest"]') }}
       fail-fast: false
     env:
       RUSTFLAGS: -D warnings
@@ -57,6 +62,9 @@ jobs:
       - uses: actions/checkout@ac593985615ec2ede58e132d2e21d2b1cbd6127c # pin@v3
       - uses: actions-rs/toolchain@16499b5e05bf2e26879000db0c1d13f7e13fa3af # pin@v1
       - uses: taiki-e/install-action@d30f7ecb94d4d882276efb3967be14b8ef34d289 # pin@nextest
+      - uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # pin@v2.9.1
+        with:
+          cache-on-failure: true
       # make sure benches don't bit-rot
       - name: build benches
         run: cargo build --benches --features experimental,copy_key
@@ -72,12 +80,15 @@ jobs:
       - run: scripts/changed-files.sh
 
   clippy:
-    runs-on: ubuntu-ghcloud
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@ac593985615ec2ede58e132d2e21d2b1cbd6127c # pin@v3
       - uses: actions-rs/toolchain@16499b5e05bf2e26879000db0c1d13f7e13fa3af # pin@v1
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # pin@v2.9.1
+        with:
+          key: clippy
       # See '.cargo/config' for list of enabled/disabled clippy lints
       - name: cargo clippy
         run: cargo xclippy -D warnings
@@ -86,36 +97,46 @@ jobs:
   # run in the test job above, with proptest's default random seed and case counts.
   # --no-cfg-fuzzing: under cfg(fuzzing), rust-secp256k1 replaces its cryptography with mocks.
   fuzz:
-    runs-on: ubuntu-ghcloud
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@ac593985615ec2ede58e132d2e21d2b1cbd6127c # pin@v3
       - name: Install nightly toolchain
         run: rustup toolchain install nightly --profile minimal
+      - uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # pin@v2.9.1
+        with:
+          workspaces: fuzz -> target
+          key: fuzz
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
+        uses: taiki-e/install-action@cargo-fuzz
       - name: Build fuzz targets
         working-directory: fuzz
         run: cargo +nightly fuzz build --no-cfg-fuzzing
-      # The targets run at the same time, each on its own core, so this step takes about 30 seconds.
+      # Run targets concurrently up to the runner's core count (30s per target).
       # Long runs of the fuzz targets happen elsewhere.
       - name: Run fuzz targets
         working-directory: fuzz
         run: |
           targets=($(cargo +nightly fuzz list))
-          pids=()
+          max_jobs=$(nproc)
           for target in "${targets[@]}"; do
-            cargo +nightly fuzz run --no-cfg-fuzzing "$target" -- -max_total_time=30 > "$RUNNER_TEMP/$target.log" 2>&1 &
-            pids+=($!)
+            while [ "$(jobs -rp | wc -l)" -ge "$max_jobs" ]; do
+              wait -n || true
+            done
+            (
+              cargo +nightly fuzz run --no-cfg-fuzzing "$target" -- -max_total_time=30 > "$RUNNER_TEMP/$target.log" 2>&1
+              echo $? > "$RUNNER_TEMP/$target.exit"
+            ) &
           done
+          wait
           failed=0
-          for i in "${!targets[@]}"; do
-            target=${targets[$i]}
-            if wait "${pids[$i]}"; then
+          for target in "${targets[@]}"; do
+            status=$(cat "$RUNNER_TEMP/$target.exit")
+            if [ "$status" -eq 0 ]; then
               echo "::group::$target passed"
               cat "$RUNNER_TEMP/$target.log"
               echo "::endgroup::"
             else
-              echo "$target failed:"
+              echo "$target failed (exit $status):"
               cat "$RUNNER_TEMP/$target.log"
               failed=1
             fi
@@ -136,12 +157,15 @@ jobs:
           args: --all --check
 
   docs:
-    runs-on: ubuntu-ghcloud
+    runs-on: ubuntu-24.04
     env:
       RUSTDOCFLAGS: -D warnings
     steps:
       - uses: actions/checkout@ac593985615ec2ede58e132d2e21d2b1cbd6127c # pin@v3
       - uses: actions-rs/toolchain@16499b5e05bf2e26879000db0c1d13f7e13fa3af # pin@v1
+      - uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # pin@v2.9.1
+        with:
+          key: docs
       - name: cargo doc
         run: cargo doc --workspace --no-deps --all-features
 

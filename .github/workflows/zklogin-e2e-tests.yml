@@ -9,6 +9,10 @@ on:
       - 'fastcrypto-zkp/src/lib.rs'
       - '.github/workflows/zklogin-e2e-tests.yml'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -21,11 +25,14 @@ env:
 
 jobs:
   zklogin-e2e:
-    runs-on: ubuntu-ghcloud
+    runs-on: ubuntu-24.04
     env:
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@ac593985615ec2ede58e132d2e21d2b1cbd6127c # pin@v3
       - uses: actions-rs/toolchain@16499b5e05bf2e26879000db0c1d13f7e13fa3af # pin@v1
+      - uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # pin@v2.9.1
+        with:
+          key: zklogin-e2e
       - name: Run ZK Login E2E tests
         run: cargo test --all-features zk_login_e2e
