@@ -1,11 +1,14 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::groups::ristretto255::RistrettoPoint;
+use crate::groups::HashToGroupElement;
 use crate::hash::{
     Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, LtHashQ32,
     MultisetHash, ReverseWrapper, Sha256, Sha3_256, Sha3_512, Sha512,
 };
 use crate::keccak_reference::{keccak, KECCAK_PADDING, SHA3_PADDING};
+use crate::serde_helpers::ToFromByteArray;
 use crate::test_helpers::random_bytes;
 use digest::core_api::BlockSizeUser;
 use digest::OutputSizeUser;
@@ -432,6 +435,15 @@ fn test_accumulator() {
         accumulator4.digest().as_ref(),
         hex::decode("66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925").unwrap()
     );
+}
+
+/// The EllipticCurveMultisetHash digest is the Sha256 hash of the bincode serialization of a
+/// RistrettoPoint. This test fails if bincode stops encoding the point as its 32-byte compressed
+/// form.
+#[test]
+fn test_accumulator_bincode_encoding() {
+    let point = RistrettoPoint::hash_to_group_element(b"Hello");
+    assert_eq!(bincode::serialize(&point).unwrap(), point.to_byte_array());
 }
 
 #[test]

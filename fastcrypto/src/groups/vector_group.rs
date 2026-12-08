@@ -67,3 +67,26 @@ impl<T: RejectionSample, const N: usize> HashToGroupElement for VectorGroup<T, N
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::groups::zq::Zq32;
+
+    const Q: u32 = 0xFFFF_FFFB;
+
+    /// The LtHashQ32 digest is the Sha256 hash of the bincode serialization of a
+    /// `VectorGroup<Zq32<Q>, 1024>`. This test fails if bincode stops encoding this type as the
+    /// elements in order, each as a little-endian u32, with no length prefix.
+    #[test]
+    fn test_bincode_encoding() {
+        // The values include 0 and values that use all four bytes, so the test also detects a
+        // change to big-endian or variable-length integers.
+        let values: [u32; 1024] = std::array::from_fn(|i| ((i as u32) << 22) | i as u32);
+        let vector = VectorGroup::<Zq32<Q>, 1024> {
+            elements: values.map(|v| Zq32::try_from(v).unwrap()),
+        };
+        let expected: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(bincode::serialize(&vector).unwrap(), expected);
+    }
+}
