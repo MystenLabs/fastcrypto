@@ -446,6 +446,24 @@ fn test_accumulator_bincode_encoding() {
     assert_eq!(bincode::serialize(&point).unwrap(), point.to_byte_array());
 }
 
+/// Sui persists the whole EllipticCurveMultisetHash, so its encoding must stay the 32-byte
+/// compressed point.
+#[test]
+fn test_ecmh_bcs_encoding() {
+    let mut accumulator = EllipticCurveMultisetHash::default();
+    accumulator.insert(b"Hello");
+    let bytes = bcs::to_bytes(&accumulator).unwrap();
+    // The Sha256 hash of these bytes is the pinned "Hello" digest in test_accumulator.
+    assert_eq!(
+        bytes,
+        hex::decode("e03f49c02250e13d068472592edbb9517507b99e954cfca6b79c24311fb7bf6e").unwrap()
+    );
+    assert_eq!(
+        bcs::from_bytes::<EllipticCurveMultisetHash>(&bytes).unwrap(),
+        accumulator
+    );
+}
+
 #[test]
 fn test_lthash() {
     let mut accumulator = LtHashQ32::default();

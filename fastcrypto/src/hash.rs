@@ -248,8 +248,8 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
 /// A multiset hash computed as the sum of the hashes of the items in a group. The digest is the
 /// `H` hash of the bincode serialization of the sum.
 ///
-/// The security depends entirely on `T`, and small groups give no collision resistance. Only
-/// [EllipticCurveMultisetHash] and [LtHashQ32] have been analysed.
+/// The security depends on `T` and `H`, and small groups give no collision resistance. Only
+/// [EllipticCurveMultisetHash], [LtHashQ32] and [LtHashQ64] have been analysed.
 #[derive(Serialize, Deserialize)]
 pub struct HomomorphicMultisetHash<T, H> {
     accumulator: T,
@@ -332,8 +332,9 @@ impl Debug for EllipticCurveMultisetHash {
 /// because [Ding et al.](https://eprint.iacr.org/2026/2083) give collision attacks on LtHash with
 /// power-of-two moduli that exploit the 2-adic structure.
 ///
-/// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
-/// is up to the caller to ensure this.
+/// Intermediate states may have negative multiplicities. Collision resistance is analysed for
+/// committed states where every multiplicity is zero or one, and it is up to the caller to ensure
+/// this.
 ///
 /// The digest is the Sha3_512 hash of the sum, so digests are 64 bytes long. With 32-byte digests, a
 /// generic collision search on the digest would need only about 2^85 quantum queries. Sha3_512 uses
@@ -347,11 +348,11 @@ impl Debug for LtHashQ32 {
 }
 
 /// `LtHashQ64` is [LtHashQ32] over vectors of 1024 integers modulo 2^64 - 59, the largest prime
-/// below 2^64. The state is 8 KiB instead of 4 KiB, which gives more margin against attacks on the
-/// lattice problem.
+/// below 2^64. The state is 8 KiB instead of 4 KiB.
 ///
-/// Collision resistance is analysed for sets, where every element has multiplicity zero or one. It
-/// is up to the caller to ensure this.
+/// Intermediate states may have negative multiplicities. Collision resistance is analysed for
+/// committed states where every multiplicity is zero or one, and it is up to the caller to ensure
+/// this.
 pub type LtHashQ64 =
     HomomorphicMultisetHash<VectorGroup<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 1024>, Sha3_512>;
 

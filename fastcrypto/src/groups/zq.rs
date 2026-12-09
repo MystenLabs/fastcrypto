@@ -12,7 +12,7 @@ macro_rules! zq {
     ($name:ident, $word:ty, $word_str:literal, $bits:literal) => {
         #[doc = concat!("An integer modulo `Q`, stored as a reduced `", $word_str, "`.")]
         ///
-        #[doc = concat!("`Q` must be close to 2^", $bits, ". [FromXof::from_xof] reads a `", $word_str, "` and rejects it if it")]
+        #[doc = concat!("`Q` must be above 2^", $bits, " / 2. [FromXof::from_xof] reads a `", $word_str, "` and rejects it if it")]
         #[doc = concat!("is not below `Q`, so it reads 2^", $bits, " / `Q` words per element on average.")]
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(try_from = $word_str, into = $word_str)]
@@ -69,6 +69,8 @@ macro_rules! zq {
             };
 
             fn from_xof(reader: &mut impl std::io::Read) -> std::io::Result<Self> {
+                // Rejection sampling needs Q close to 2^bits to terminate quickly.
+                const { assert!(Q > <$word>::MAX / 2) };
                 loop {
                     let mut bytes = [0u8; <$word>::BITS as usize / 8];
                     reader.read_exact(&mut bytes)?;
