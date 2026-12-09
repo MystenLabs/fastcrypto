@@ -334,11 +334,14 @@ impl Debug for EllipticCurveMultisetHash {
 ///
 /// Intermediate states may have negative multiplicities. Collision resistance is analysed for
 /// committed states where every multiplicity is zero or one, and it is up to the caller to ensure
-/// this.
+/// this. The [security analysis] reduces collision resistance to ternary SIS and surveys the known
+/// attacks.
 ///
 /// The digest is the Sha3_512 hash of the sum, so digests are 64 bytes long. With 32-byte digests, a
 /// generic collision search on the digest would need only about 2^85 quantum queries. Sha3_512 uses
 /// the same permutation as the SHAKE256 item hash.
+///
+/// [security analysis]: https://github.com/MystenLabs/fastcrypto/blob/main/docs/lthash.pdf
 pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>, Sha3_512>;
 
 impl Debug for LtHashQ32 {
@@ -348,11 +351,14 @@ impl Debug for LtHashQ32 {
 }
 
 /// `LtHashQ64` is [LtHashQ32] over vectors of 1024 integers modulo 2^64 - 59, the largest prime
-/// below 2^64. The state is 8 KiB instead of 4 KiB.
+/// below 2^64. The state is 8 KiB instead of 4 KiB. The [security analysis] compares the two
+/// moduli.
 ///
 /// Intermediate states may have negative multiplicities. Collision resistance is analysed for
 /// committed states where every multiplicity is zero or one, and it is up to the caller to ensure
 /// this.
+///
+/// [security analysis]: https://github.com/MystenLabs/fastcrypto/blob/main/docs/lthash.pdf
 pub type LtHashQ64 =
     HomomorphicMultisetHash<VectorGroup<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 1024>, Sha3_512>;
 
