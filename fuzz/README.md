@@ -19,6 +19,8 @@ This crate is not part of the main workspace because cargo-fuzz needs a nightly 
 | `secp256r1_deserialize` | Decoding of secp256r1 keys, signatures and recoverable signatures through `from_bytes`, BCS, bincode, JSON and `*AsBytes`, compared with p256 |
 | `secp256r1_verify` | Signature verification the way Sui's `secp256r1_verify` Move native does it, compared with p256 restricted to a low s |
 | `secp256r1_ecrecover` | Public key recovery the way Sui's `secp256r1_ecrecover` Move native does it, current and legacy, compared with the ecdsa crate |
+| `secp521r1_deserialize` | Decoding of secp521r1 keys and signatures through `from_bytes`, BCS, bincode, JSON, `FromStr` and `*AsBytes`, compared with a specification of the accepted encodings and with aws-lc-rs |
+| `secp521r1_verify` | Signature verification the way a Sui secp521r1 authenticator would do it, with signers the fuzzer chooses, compared with aws-lc-rs restricted to a low s |
 | `secp256k1_group_ops` | Sequences of secp256k1 group operations and multi-scalar multiplications, on scalars and points decoded from arbitrary and changed bytes (arkworks, SEC1, x-only, BCS, JSON), compared with k256 |
 | `secp256k1_schnorr` | Decoding of BIP-340 public keys, signatures and private keys, signing and verification, on arbitrary and changed signatures, compared with libsecp256k1 |
 | `secp256r1_group_ops` | Sequences of secp256r1 scalar and point operations, including the windowed multipliers that ECDSA uses with several window sizes, compared with p256 |
