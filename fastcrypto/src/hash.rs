@@ -22,9 +22,13 @@ use generic_array::GenericArray;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use std::fmt;
+use std::marker::PhantomData;
+use std::ops::{AddAssign, SubAssign};
 
 use crate::encoding::{Base64, Encoding};
 use crate::groups::ristretto255::RistrettoPoint;
+use crate::groups::vector_group::VectorGroup;
+use crate::groups::zq::{Zq32, Zq64};
 use crate::groups::HashToGroupElement;
 
 /// Represents a digest of `DIGEST_LEN` bytes.
@@ -211,35 +215,95 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
     fn insert_all<It, Data>(&mut self, items: It)
     where
         It: IntoIterator<Item = Data>,
-        Data: AsRef<[u8]>;
+        Data: AsRef<[u8]>,
+    {
+        for item in items {
+            self.insert(item);
+        }
+    }
 
     /// Add all the elements of another hash function into this hash function.
     fn union(&mut self, other: &Self);
 
-    // Note that the "remove" operation is safe even if an item has been removed
-    // more times than it has been inserted. To see why, consider the following
-    // example: Suppose an adversary has performed two sets of "insert(x)" and
-    // "remove(x)" operations resulting in the same hash, i.e., the sum of each set
-    // is \sum_x m_x H(x), where m_x is the difference between the number of times
-    // "x" was inserted and removed.
-    // Then, one can create two new sets with the same hash by taking the original
-    // sets and subtracting m_x H(x) from both sets for every item "x" such that m_x
-    // was negative in any of the original sets. Since we "subtract" (or actually
-    // insert) the same elements from both sets, the resulting hash will remain the
-    // same. Moreover, since none of the values of m_x in the new sets are negative,
-    // we can conclude that no item was removed more times than it was inserted in
-    // the new sets.
-    /// Remove an element from this hash function.
+    /// Remove an element from this hash function. Whether an element may be removed more times than
+    /// it was inserted depends on the implementation, so see the documentation of the implementing
+    /// type.
     fn remove<Data: AsRef<[u8]>>(&mut self, item: Data);
 
     /// Remove multiple items from this hash function.
     fn remove_all<It, Data>(&mut self, items: It)
     where
         It: IntoIterator<Item = Data>,
-        Data: AsRef<[u8]>;
+        Data: AsRef<[u8]>,
+    {
+        for item in items {
+            self.remove(item);
+        }
+    }
 
     /// Generate a digest of the current state of this hash function.
     fn digest(&self) -> Digest<DIGEST_LENGTH>;
+}
+
+/// A multiset hash computed as the sum of the hashes of the items in a group. The digest is the
+/// `H` hash of the bincode serialization of the sum.
+///
+/// The security depends on `T` and `H`, and small groups give no collision resistance. Only
+/// [EllipticCurveMultisetHash], [LtHashQ32] and [LtHashQ64] have been analysed.
+#[derive(Serialize, Deserialize)]
+pub struct HomomorphicMultisetHash<T, H> {
+    accumulator: T,
+    #[serde(skip)]
+    hash_function: PhantomData<H>,
+}
+
+impl<T: Default, H> Default for HomomorphicMultisetHash<T, H> {
+    fn default() -> Self {
+        Self {
+            accumulator: T::default(),
+            hash_function: PhantomData,
+        }
+    }
+}
+
+impl<T: Clone, H> Clone for HomomorphicMultisetHash<T, H> {
+    fn clone(&self) -> Self {
+        Self {
+            accumulator: self.accumulator.clone(),
+            hash_function: PhantomData,
+        }
+    }
+}
+
+impl<T: PartialEq, H> PartialEq for HomomorphicMultisetHash<T, H> {
+    fn eq(&self, other: &Self) -> bool {
+        self.accumulator == other.accumulator
+    }
+}
+
+impl<T: Eq, H> Eq for HomomorphicMultisetHash<T, H> {}
+
+impl<T, H, const DIGEST_LENGTH: usize> MultisetHash<DIGEST_LENGTH> for HomomorphicMultisetHash<T, H>
+where
+    T: HashToGroupElement + AddAssign + SubAssign + Clone + Eq + Serialize,
+    H: HashFunction<DIGEST_LENGTH>,
+{
+    fn insert<Data: AsRef<[u8]>>(&mut self, item: Data) {
+        self.accumulator += T::hash_to_group_element(item.as_ref());
+    }
+
+    fn union(&mut self, other: &Self) {
+        self.accumulator += other.accumulator.clone();
+    }
+
+    fn remove<Data: AsRef<[u8]>>(&mut self, item: Data) {
+        self.accumulator -= T::hash_to_group_element(item.as_ref());
+    }
+
+    fn digest(&self) -> Digest<DIGEST_LENGTH> {
+        let serialized = &bincode::serialize(&self.accumulator).unwrap();
+        H::digest(serialized)
+    }
 }
 
 /// `EllipticCurveMultisetHash` (ECMH) is a homomorphic multiset hash function. Concretely, each element is mapped
@@ -252,67 +316,54 @@ pub trait MultisetHash<const DIGEST_LENGTH: usize>: Eq {
 /// Under the hood, it uses a Ristretto-flavoured Elligator 2 map to map a Sha512 hash of the provided
 /// data into points in the Ristretto group, and Sha256 to construct a digest from a serialization of
 /// the resulting RistrettoPoint, so digests are 32 bytes long.
-#[derive(Default, Clone, Serialize, Deserialize)]
-pub struct EllipticCurveMultisetHash {
-    accumulator: RistrettoPoint,
-}
-
-impl PartialEq for EllipticCurveMultisetHash {
-    fn eq(&self, other: &Self) -> bool {
-        self.accumulator == other.accumulator
-    }
-}
-
-impl Eq for EllipticCurveMultisetHash {}
-
-impl MultisetHash<32> for EllipticCurveMultisetHash {
-    fn insert<Data: AsRef<[u8]>>(&mut self, item: Data) {
-        self.accumulator += Self::hash_to_point(item);
-    }
-
-    fn insert_all<It, Data>(&mut self, items: It)
-    where
-        It: IntoIterator<Item = Data>,
-        Data: AsRef<[u8]>,
-    {
-        for i in items {
-            self.insert(i);
-        }
-    }
-
-    fn union(&mut self, other: &Self) {
-        self.accumulator += other.accumulator;
-    }
-
-    fn remove<Data: AsRef<[u8]>>(&mut self, item: Data) {
-        self.accumulator -= Self::hash_to_point(item);
-    }
-
-    fn remove_all<It, Data>(&mut self, items: It)
-    where
-        It: IntoIterator<Item = Data>,
-        Data: AsRef<[u8]>,
-    {
-        for i in items {
-            self.remove(i);
-        }
-    }
-
-    fn digest(&self) -> Digest<32> {
-        let serialized = &bincode::serialize(&self.accumulator).unwrap();
-        Sha256::digest(serialized)
-    }
-}
-
-impl EllipticCurveMultisetHash {
-    /// Hash the given item into a RistrettoPoint to be used by the insert and remove methods.
-    fn hash_to_point<Data: AsRef<[u8]>>(item: Data) -> RistrettoPoint {
-        RistrettoPoint::hash_to_group_element(item.as_ref())
-    }
-}
+///
+/// An element may be removed more times than it was inserted, which gives it a negative
+/// multiplicity.
+pub type EllipticCurveMultisetHash = HomomorphicMultisetHash<RistrettoPoint, Sha256>;
 
 impl Debug for EllipticCurveMultisetHash {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Accumulator").finish()
+    }
+}
+
+/// `LtHashQ32` is a lattice-based multiset hash ([Lewi et al.](https://eprint.iacr.org/2019/227)) over
+/// vectors of 1024 integers modulo 2^32 - 5, the largest prime below 2^32. The modulus is prime
+/// because [Ding et al.](https://eprint.iacr.org/2026/2083) give collision attacks on LtHash with
+/// power-of-two moduli that exploit the 2-adic structure.
+///
+/// Intermediate states may have negative multiplicities. Collision resistance is analysed for
+/// committed states where every multiplicity is zero or one, and it is up to the caller to ensure
+/// this. The [security analysis] reduces collision resistance to ternary SIS and surveys the known
+/// attacks.
+///
+/// The digest is the Sha3_512 hash of the sum, so digests are 64 bytes long. With 32-byte digests, a
+/// generic collision search on the digest would need only about 2^85 quantum queries. Sha3_512 uses
+/// the same permutation as the SHAKE256 item hash.
+///
+/// [security analysis]: https://github.com/MystenLabs/fastcrypto/blob/main/docs/lthash.pdf
+pub type LtHashQ32 = HomomorphicMultisetHash<VectorGroup<Zq32<0xFFFF_FFFB>, 1024>, Sha3_512>;
+
+impl Debug for LtHashQ32 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LtHashQ32").finish()
+    }
+}
+
+/// `LtHashQ64` is [LtHashQ32] over vectors of 1024 integers modulo 2^64 - 59, the largest prime
+/// below 2^64. The state is 8 KiB instead of 4 KiB. The [security analysis] compares the two
+/// moduli.
+///
+/// Intermediate states may have negative multiplicities. Collision resistance is analysed for
+/// committed states where every multiplicity is zero or one, and it is up to the caller to ensure
+/// this.
+///
+/// [security analysis]: https://github.com/MystenLabs/fastcrypto/blob/main/docs/lthash.pdf
+pub type LtHashQ64 =
+    HomomorphicMultisetHash<VectorGroup<Zq64<0xFFFF_FFFF_FFFF_FFC5>, 1024>, Sha3_512>;
+
+impl Debug for LtHashQ64 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LtHashQ64").finish()
     }
 }

@@ -1,11 +1,14 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::groups::ristretto255::RistrettoPoint;
+use crate::groups::HashToGroupElement;
 use crate::hash::{
-    Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, MultisetHash,
-    ReverseWrapper, Sha256, Sha3_256, Sha3_512, Sha512,
+    Blake2b256, Digest, EllipticCurveMultisetHash, HashFunction, Keccak256, LtHashQ32, LtHashQ64,
+    MultisetHash, ReverseWrapper, Sha256, Sha3_256, Sha3_512, Sha512,
 };
 use crate::keccak_reference::{keccak, KECCAK_PADDING, SHA3_PADDING};
+use crate::serde_helpers::ToFromByteArray;
 use crate::test_helpers::random_bytes;
 use digest::core_api::BlockSizeUser;
 use digest::OutputSizeUser;
@@ -432,6 +435,174 @@ fn test_accumulator() {
         accumulator4.digest().as_ref(),
         hex::decode("66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925").unwrap()
     );
+}
+
+/// The EllipticCurveMultisetHash digest is the Sha256 hash of the bincode serialization of a
+/// RistrettoPoint. This test fails if bincode stops encoding the point as its 32-byte compressed
+/// form.
+#[test]
+fn test_accumulator_bincode_encoding() {
+    let point = RistrettoPoint::hash_to_group_element(b"Hello");
+    assert_eq!(bincode::serialize(&point).unwrap(), point.to_byte_array());
+}
+
+/// Sui persists the whole EllipticCurveMultisetHash, so its encoding must stay the 32-byte
+/// compressed point.
+#[test]
+fn test_ecmh_bcs_encoding() {
+    let mut accumulator = EllipticCurveMultisetHash::default();
+    accumulator.insert(b"Hello");
+    let bytes = bcs::to_bytes(&accumulator).unwrap();
+    // The Sha256 hash of these bytes is the pinned "Hello" digest in test_accumulator.
+    assert_eq!(
+        bytes,
+        hex::decode("e03f49c02250e13d068472592edbb9517507b99e954cfca6b79c24311fb7bf6e").unwrap()
+    );
+    assert_eq!(
+        bcs::from_bytes::<EllipticCurveMultisetHash>(&bytes).unwrap(),
+        accumulator
+    );
+}
+
+#[test]
+fn test_lthash() {
+    let mut accumulator = LtHashQ32::default();
+
+    // Two different multisets should give different hashes
+    accumulator.insert(b"Hello");
+    let check1 = accumulator.clone();
+    accumulator.insert(b"World");
+    assert_ne!(check1, accumulator);
+    assert_ne!(check1.digest(), accumulator.digest());
+
+    // Test regression
+    assert_eq!(
+        check1.digest().as_ref(),
+        hex::decode("7915290fe1a84ae35d40498fa2a6ded6922a72e90b94ab8952fbf2850d7fd1d60b6e7ef53df9a081322ac9b0eed23e9aed2006eb82a0d12bf84eaccabecf26e9").unwrap()
+    );
+    assert_eq!(
+        accumulator.digest().as_ref(),
+        hex::decode("cdc5ff81cd38b60e0840c9ee8885e2b86922c48d60e8c6cf369d0ebdfcdd62d0b7a9c6bfa9faff92af3ff4beb1bd5025f89d890cf82630a5bda2e890c98880c5").unwrap()
+    );
+
+    // Hashing the same elements should give the same hash
+    let mut accumulator2 = LtHashQ32::default();
+    accumulator2.insert_all([b"Hello", b"World"]);
+    assert_eq!(accumulator, accumulator2);
+    assert_eq!(accumulator.digest(), accumulator2.digest());
+
+    // The order doesn't matter
+    let mut accumulator3 = LtHashQ32::default();
+    accumulator3.insert_all([b"World", b"Hello"]);
+    assert_eq!(accumulator, accumulator3);
+
+    // The union of two accumulators should be equal to if all elements were inserted into a single accumulator
+    let mut accumulator3 = LtHashQ32::default();
+    accumulator3.insert(b"World");
+    accumulator3.union(&check1);
+    assert_eq!(accumulator, accumulator3);
+
+    // Adding one more element will make the hash different
+    accumulator3.insert(b"!");
+    assert_ne!(accumulator, accumulator3);
+
+    // Adding the same element twice should give a different hash
+    accumulator2.insert_all([b"!", b"!"]);
+    assert_ne!(accumulator2, accumulator3);
+
+    // Removing it again should make the hash equal again
+    accumulator3.remove(b"!");
+    assert_eq!(accumulator, accumulator3);
+
+    // Removing all added elements will make the hash equal again
+    accumulator2.remove_all([b"!", b"!"]);
+    assert_eq!(accumulator, accumulator2);
+
+    // Removing all elements gives the empty hash
+    accumulator2.remove_all([b"Hello", b"World"]);
+    assert_eq!(accumulator2, LtHashQ32::default());
+
+    // Compare with default
+    let accumulator4 = LtHashQ32::default();
+    assert_ne!(accumulator, accumulator4);
+    assert_ne!(accumulator.digest(), accumulator4.digest());
+    // The default digest is the Sha3_512 hash of the encoding of the zero vector
+    assert_eq!(accumulator4.digest(), Sha3_512::digest([0u8; 4 * 1024]));
+    // Test regression of default
+    assert_eq!(
+        accumulator4.digest().as_ref(),
+        hex::decode("a86605e7ef28ed75ea27bc86d402c324ee7c9773a42b689f058cf850c92a3424d29a5d9a58584d18b3a116dc9bf4086227ed45e0ed9b53453ab41a699473a811").unwrap()
+    );
+}
+
+#[test]
+fn test_lthash_serde() {
+    let mut accumulator = LtHashQ32::default();
+    accumulator.insert_all([b"Hello", b"World"]);
+    let bytes = bcs::to_bytes(&accumulator).unwrap();
+    assert_eq!(bytes.len(), 4 * 1024);
+    let deserialized: LtHashQ32 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(accumulator, deserialized);
+    assert_eq!(accumulator.digest(), deserialized.digest());
+
+    // Elements that are not reduced modulo Q are rejected
+    let mut bytes = bytes;
+    bytes[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(bcs::from_bytes::<LtHashQ32>(&bytes).is_err());
+}
+
+#[test]
+fn test_lthash64() {
+    let mut accumulator = LtHashQ64::default();
+    accumulator.insert(b"Hello");
+    let check1 = accumulator.clone();
+    accumulator.insert(b"World");
+    assert_ne!(check1, accumulator);
+
+    // Test regression
+    assert_eq!(
+        check1.digest().as_ref(),
+        hex::decode("25b1193384dbce29418b9371a95984dd73a0b312dab7d612ca569e0561e0e7049f1e7a44b9cf7d9f04e54b486bd00cf0dfbce3060f379c049f38d6faeab2aa07").unwrap()
+    );
+    assert_eq!(
+        accumulator.digest().as_ref(),
+        hex::decode("ced0a0298d11dbe0ef4f55a670cbdd20535af09070c204b9049109ef02111d189358daa4fc8354012e0fbe88a13839653175b4ac1a81b83823f024ebad348cc0").unwrap()
+    );
+
+    // The order doesn't matter, and union and remove are consistent with insert
+    let mut accumulator2 = LtHashQ64::default();
+    accumulator2.insert(b"World");
+    accumulator2.union(&check1);
+    assert_eq!(accumulator, accumulator2);
+    accumulator2.insert(b"!");
+    assert_ne!(accumulator, accumulator2);
+    accumulator2.remove(b"!");
+    assert_eq!(accumulator, accumulator2);
+    accumulator2.remove_all([b"Hello", b"World"]);
+    assert_eq!(accumulator2, LtHashQ64::default());
+
+    // The default digest is the Sha3_512 hash of the encoding of the zero vector
+    let default = LtHashQ64::default();
+    assert_eq!(default.digest(), Sha3_512::digest([0u8; 8 * 1024]));
+    assert_eq!(
+        default.digest().as_ref(),
+        hex::decode("060a4295dd1db7e1969cd8d679082993917c2905a37f6d0edb8e444eb4ce20822a0719ae5105c4a7d8130c2ebb5d867f56d6080a0066ac9c7b1a0c1ba8665283").unwrap()
+    );
+}
+
+#[test]
+fn test_lthash64_serde() {
+    let mut accumulator = LtHashQ64::default();
+    accumulator.insert_all([b"Hello", b"World"]);
+    let bytes = bcs::to_bytes(&accumulator).unwrap();
+    assert_eq!(bytes.len(), 8 * 1024);
+    let deserialized: LtHashQ64 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(accumulator, deserialized);
+
+    // Elements that are not reduced modulo Q are rejected
+    let mut bytes = bytes;
+    bytes[..8].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(bcs::from_bytes::<LtHashQ64>(&bytes).is_err());
 }
 
 #[test]
