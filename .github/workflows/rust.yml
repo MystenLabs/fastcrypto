@@ -106,8 +106,10 @@ jobs:
         with:
           workspaces: fuzz -> target
           key: fuzz
+      # taiki-e/install-action does not support cargo-fuzz. rust-cache restores ~/.cargo/bin, so
+      # this compiles cargo-fuzz only on a cache miss.
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@cargo-fuzz
+        run: cargo install cargo-fuzz --locked
       - name: Build fuzz targets
         working-directory: fuzz
         run: cargo +nightly fuzz build --no-cfg-fuzzing
