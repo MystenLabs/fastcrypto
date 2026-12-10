@@ -3,15 +3,18 @@
 
 use std::env;
 
-use crate::bn254::utils::get_nonce;
 use crate::bn254::utils::get_test_issuer_jwt_token;
+use crate::bn254::utils::{get_nonce, get_nonce_v2, get_proof_v2};
 use crate::bn254::zk_login::fetch_jwks;
 use crate::bn254::{
     utils::{gen_address_seed, get_proof},
-    zk_login::{JwkId, OIDCProvider, ZkLoginInputs, JWK},
-    zk_login_api::{verify_zk_login, ZkLoginCircuitMode, ZkLoginEnv},
+    zk_login::{JwkId, OIDCProvider, VersionedZkLoginInputs, ZkLoginInputs, JWK},
+    zk_login_api::{verify_versioned_zk_login, verify_zk_login, ZkLoginEnv},
 };
 use ark_std::rand::{rngs::StdRng, SeedableRng};
+use fastcrypto::encoding::{Base64, Encoding};
+use fastcrypto::error::FastCryptoError;
+use fastcrypto::hash::{HashFunction, Sha256};
 use fastcrypto::jwt_utils::parse_and_validate_jwt;
 use fastcrypto::{ed25519::Ed25519KeyPair, traits::KeyPair};
 use imbl::HashMap as ImHashMap;
@@ -21,9 +24,163 @@ use test_strategy::proptest;
 use test_strategy::Arbitrary;
 
 const PROVER_DEV_SERVER_URL: &str = "https://prover-dev.mystenlabs.com/v1";
+const PROVER_DEV_V2_URL: &str = "https://prover-dev.mystenlabs.com/v2";
+const JWT_TESTER_8192_URL: &str = "https://jwt-tester.mystenlabs.com/8192/jwt";
+const JWT_TESTER_ISS: &str = "https://jwt-tester.mystenlabs.com";
+
+fn v2_prover_url() -> String {
+    env::var("ZKLOGIN_SHA2_PROVER_URL").unwrap_or_else(|_| PROVER_DEV_V2_URL.to_owned())
+}
+
+async fn issue_v2_test_jwt(client: &reqwest::Client, nonce: &str, sub: &str) -> String {
+    let jwt: TestIssuerJWTResponse = client
+        .post(JWT_TESTER_8192_URL)
+        .query(&[("nonce", nonce), ("iss", JWT_TESTER_ISS), ("sub", sub)])
+        .header("Content-Length", "0")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    jwt.jwt
+}
+
+/// Get a fresh JWT from jwt-tester, request a proof from the dev-v2 prover, and verify it.
+/// The JWT is signed with the 8192-bit jwt-tester key.
+async fn prove_and_verify_v2(
+    eph_pubkey: &[u8],
+    max_epoch: u64,
+    jwt_randomness: &[u8; 16],
+    salt: &[u8; 16],
+    sub: &str,
+) {
+    let eph_pubkey_hash = Sha256::digest(eph_pubkey).digest;
+    let nonce = get_nonce_v2(&eph_pubkey_hash, max_epoch, jwt_randomness);
+    let client = reqwest::Client::new();
+    let jwt = issue_v2_test_jwt(&client, &nonce, sub).await;
+    let inputs = get_proof_v2(
+        &client,
+        &jwt,
+        max_epoch,
+        jwt_randomness,
+        eph_pubkey,
+        salt,
+        &v2_prover_url(),
+    )
+    .await
+    .unwrap();
+    let VersionedZkLoginInputs::V2(inputs_v2) = &inputs;
+    assert_eq!(inputs_v2.parse_iss_and_kid().unwrap().0, JWT_TESTER_ISS);
+
+    let all_jwk: ImHashMap<JwkId, JWK> =
+        fetch_jwks(&OIDCProvider::TestIssuerKey8192, &client, false)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    assert!(verify_versioned_zk_login(
+        &inputs,
+        max_epoch,
+        &eph_pubkey_hash,
+        &all_jwk,
+        &ZkLoginEnv::Test,
+    )
+    .is_ok());
+    // No production V2 key exists yet.
+    assert!(verify_versioned_zk_login(
+        &inputs,
+        max_epoch,
+        &eph_pubkey_hash,
+        &all_jwk,
+        &ZkLoginEnv::Prod,
+    )
+    .is_err());
+}
 
 #[tokio::test]
-#[ignore = "The dev prover does not return valid zkLogin responses"]
+async fn test_end_to_end_v2_prover() {
+    // Wallet inputs from zklogin-circuits test/vectors/sampleWalletInputs.json.
+    let eph_pubkey = Base64::decode("ALnG7hYw7z5xEUSmSNsGu7IoT3J0z77lP/zuUDzBpJIA").unwrap();
+    let jwt_randomness = Base64::decode("S76Qi8c/SZlmmotnFMr13Q==").unwrap();
+    let salt = Base64::decode("urgFnwIxJ++Ooswtf0Nn1w==").unwrap();
+    prove_and_verify_v2(
+        &eph_pubkey,
+        10,
+        &jwt_randomness.try_into().unwrap(),
+        &salt.try_into().unwrap(),
+        "904448692",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_end_to_end_v2_prover_rejects_wrong_nonce() {
+    let kp = Ed25519KeyPair::generate(&mut StdRng::from_seed([1; 32]));
+    let mut eph_pubkey = vec![0x00];
+    eph_pubkey.extend_from_slice(kp.public().as_ref());
+    let max_epoch = 10;
+    let jwt_randomness = [0; 16];
+    let salt = [1; 16];
+    let nonce = get_nonce_v2(
+        &Sha256::digest(&eph_pubkey).digest,
+        max_epoch,
+        &jwt_randomness,
+    );
+    let client = reqwest::Client::new();
+    let jwt = issue_v2_test_jwt(&client, &nonce, "904448692").await;
+
+    let mut wrong_randomness = jwt_randomness;
+    wrong_randomness[15] ^= 1;
+    let result = get_proof_v2(
+        &client,
+        &jwt,
+        max_epoch,
+        &wrong_randomness,
+        &eph_pubkey,
+        &salt,
+        &v2_prover_url(),
+    )
+    .await;
+    assert!(
+        matches!(&result, Err(FastCryptoError::GeneralError(message)) if message.contains("400 Bad Request")),
+        "expected the prover to reject the mismatched nonce with HTTP 400, got {result:?}"
+    );
+
+    get_proof_v2(
+        &client,
+        &jwt,
+        max_epoch,
+        &jwt_randomness,
+        &eph_pubkey,
+        &salt,
+        &v2_prover_url(),
+    )
+    .await
+    .expect("the same JWT and key should be accepted with the original randomness");
+}
+
+#[proptest(async = "tokio")]
+async fn test_end_to_end_v2_test_issuer(test_input: TestInputStruct) {
+    // This test runs for a long time. Each case requests one proof from the dev-v2 prover.
+    let kp = Ed25519KeyPair::generate(&mut StdRng::from_seed(test_input.seed_ephemeral_kp));
+    let mut eph_pubkey = vec![0x00];
+    eph_pubkey.extend(kp.public().as_ref());
+    let sub = BigUint::from_bytes_be(&test_input.sub).to_string();
+    println!("max_epoch: {}, sub: {sub}", test_input.max_epoch);
+    prove_and_verify_v2(
+        &eph_pubkey,
+        test_input.max_epoch,
+        &test_input.jwt_rand_bytes,
+        &test_input.salt_bytes,
+        &sub,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn test_end_to_end_twitch() {
     // Use a fixed Twitch token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -47,7 +204,6 @@ async fn test_end_to_end_twitch() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Test,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res.is_ok());
 
@@ -58,13 +214,11 @@ async fn test_end_to_end_twitch() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Prod,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res_prod.is_err());
 }
 
 #[tokio::test]
-#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_kakao() {
     // Use a fixed Kakao token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -92,7 +246,6 @@ async fn test_end_to_end_kakao() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Test,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res.is_ok());
 
@@ -103,13 +256,11 @@ async fn test_end_to_end_kakao() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Prod,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res_prod.is_err());
 }
 
 #[tokio::test]
-#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_apple() {
     // Use a fixed Apple token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -136,7 +287,6 @@ async fn test_end_to_end_apple() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Test,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res.is_ok());
 
@@ -147,13 +297,11 @@ async fn test_end_to_end_apple() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Prod,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res_prod.is_err());
 }
 
 #[tokio::test]
-#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_slack() {
     // Use a fixed Slack token obtained with nonce hTPpgF7XAKbW37rEUS6pEVZqmoI
     // Derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
@@ -180,7 +328,6 @@ async fn test_end_to_end_slack() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Test,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res.is_ok());
 
@@ -191,7 +338,6 @@ async fn test_end_to_end_slack() {
         &eph_pubkey,
         &map,
         &ZkLoginEnv::Prod,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(res_prod.is_err());
 }
@@ -205,7 +351,6 @@ struct TestData {
 }
 
 #[tokio::test]
-#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_all_providers() {
     // All JWT generated against nonce hTPpgF7XAKbW37rEUS6pEVZqmoI. This is derived based on max_epoch = 10, kp generated from seed = [0; 32], and jwt_randomness 100681567828351849884072155819400689117.
     let file =
@@ -242,7 +387,6 @@ async fn test_end_to_end_all_providers() {
             &eph_pubkey,
             &map,
             &ZkLoginEnv::Test,
-            ZkLoginCircuitMode::V1Only,
         );
         assert!(res.is_ok());
 
@@ -253,7 +397,6 @@ async fn test_end_to_end_all_providers() {
             &eph_pubkey,
             &map,
             &ZkLoginEnv::Prod,
-            ZkLoginCircuitMode::V1Only,
         );
         assert!(res_prod.is_err());
     }
@@ -309,7 +452,6 @@ struct TestInputStruct {
 }
 
 #[proptest(async = "tokio")]
-#[ignore = "The dev prover does not return valid zkLogin responses"]
 async fn test_end_to_end_test_issuer(test_input: TestInputStruct) {
     // this test is mean to run a long time (~10 minutes on macbook)
     async {
@@ -379,7 +521,6 @@ async fn test_end_to_end_test_issuer(test_input: TestInputStruct) {
             &eph_pk_bytes,
             &map,
             &ZkLoginEnv::Test,
-            ZkLoginCircuitMode::V1Only,
         );
         assert!(res.is_ok());
     }

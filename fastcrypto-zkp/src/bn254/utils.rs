@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::bn254::zk_login::poseidon_zk_login;
-use crate::bn254::zk_login::{OIDCProvider, ZkLoginInputsReader};
+use crate::bn254::zk_login::{OIDCProvider, VersionedZkLoginInputs, ZkLoginInputsReader};
 use crate::bn254::zk_login_api::Bn254Fr;
 use crate::zk_login_utils::Bn254FrElement;
-use fastcrypto::error::FastCryptoError;
-use fastcrypto::hash::{Blake2b256, HashFunction};
+use fastcrypto::encoding::Base64;
+use fastcrypto::error::{FastCryptoError, FastCryptoResult};
+use fastcrypto::hash::{Blake2b256, HashFunction, Sha256};
 use fastcrypto::rsa::Base64UrlUnpadded;
 use fastcrypto::rsa::Encoding;
 use num_bigint::BigUint;
@@ -63,7 +64,7 @@ pub(crate) fn gen_address_seed_with_salt_hash(
     .to_string())
 }
 
-/// Return the OIDC URL for the given parameters. Crucially the nonce is computed.
+/// Return the OIDC authorization URL with a zkLogin V1 nonce.
 pub fn get_oidc_url(
     provider: OIDCProvider,
     eph_pk_bytes: &[u8],
@@ -73,6 +74,30 @@ pub fn get_oidc_url(
     jwt_randomness: &str,
 ) -> Result<String, FastCryptoError> {
     let nonce = get_nonce(eph_pk_bytes, max_epoch, jwt_randomness)?;
+    oidc_url_with_nonce(provider, client_id, redirect_url, &nonce)
+}
+
+/// Return the OIDC authorization URL with a zkLogin V2 nonce.
+/// `eph_pubkey_hash` is SHA-256 of the scheme flag followed by the public key bytes.
+pub fn get_oidc_url_v2(
+    provider: OIDCProvider,
+    eph_pubkey_hash: &[u8; 32],
+    max_epoch: u64,
+    client_id: &str,
+    redirect_url: &str,
+    jwt_randomness: &[u8; 16],
+) -> FastCryptoResult<String> {
+    let nonce = get_nonce_v2(eph_pubkey_hash, max_epoch, jwt_randomness);
+    oidc_url_with_nonce(provider, client_id, redirect_url, &nonce)
+}
+
+/// Build the provider's authorization URL using a nonce computed by the caller.
+fn oidc_url_with_nonce(
+    provider: OIDCProvider,
+    client_id: &str,
+    redirect_url: &str,
+    nonce: &str,
+) -> FastCryptoResult<String> {
     Ok(match provider {
             OIDCProvider::Google => format!("https://accounts.google.com/o/oauth2/v2/auth?client_id={}&response_type=id_token&redirect_uri={}&scope=openid&nonce={}", client_id, redirect_url, nonce),
             OIDCProvider::Twitch => format!("https://id.twitch.tv/oauth2/authorize?client_id={}&force_verify=true&lang=en&login_type=login&redirect_uri={}&response_type=id_token&scope=openid&nonce={}", client_id, redirect_url, nonce),
@@ -135,6 +160,23 @@ pub fn get_nonce(
     Ok(Base64UrlUnpadded::encode(truncated, &mut buf)
         .unwrap()
         .to_string())
+}
+
+/// Derive the zkLogin V2 nonce from the caller's SHA-256 digest of the scheme-flagged key.
+///
+/// Hash the 32-byte key digest, 8-byte big-endian epoch, and 16-byte randomness together
+/// with SHA-256. Encode the last 20 bytes of the resulting digest as unpadded base64url.
+pub fn get_nonce_v2(
+    eph_pubkey_hash: &[u8; 32],
+    max_epoch: u64,
+    jwt_randomness: &[u8; 16],
+) -> String {
+    let mut hasher = Sha256::default();
+    hasher.update(eph_pubkey_hash);
+    hasher.update(max_epoch.to_be_bytes());
+    hasher.update(jwt_randomness);
+    let digest = hasher.finalize();
+    Base64UrlUnpadded::encode_string(&digest.as_ref()[12..])
 }
 
 /// A response struct for the salt server.
@@ -200,6 +242,45 @@ pub async fn get_proof(
     let get_proof_response: ZkLoginInputsReader =
         serde_json::from_slice(&full_bytes).map_err(|_| FastCryptoError::InvalidInput)?;
     Ok(get_proof_response)
+}
+
+/// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
+///
+/// The prover requires the scheme flag followed by the original public key bytes.
+/// Pass the key whose digest was used for [`get_nonce_v2`], along with the same epoch and randomness.
+///
+/// This decodes the prover response. To check that it matches the request, compare its header and
+/// extended issuer claim with the original JWT. Compare its address seed with the seed recomputed
+/// from the JWT claims, the `sub` claim name, and the salt.
+pub async fn get_proof_v2(
+    client: &Client,
+    jwt_token: &str,
+    max_epoch: u64,
+    jwt_randomness: &[u8; 16],
+    eph_pubkey: &[u8],
+    salt: &[u8; 16],
+    prover_url: &str,
+) -> FastCryptoResult<VersionedZkLoginInputs> {
+    let response = client
+        .post(prover_url)
+        .json(&json!({
+            "jwt": jwt_token,
+            "extendedEphemeralPublicKey": Base64::from_bytes(eph_pubkey),
+            "maxEpoch": max_epoch.to_string(),
+            "jwtRandomness": u128::from_be_bytes(*jwt_randomness).to_string(),
+            "salt": u128::from_be_bytes(*salt).to_string(),
+            "keyClaimName": "sub",
+        }))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| {
+            FastCryptoError::GeneralError(format!("V2 prover request failed: {}", e.without_url()))
+        })?;
+    let inputs = response.json().await.map_err(|e| {
+        FastCryptoError::GeneralError(format!("Invalid V2 prover response: {}", e.without_url()))
+    })?;
+    Ok(VersionedZkLoginInputs::V2(inputs))
 }
 
 /// Given a `flag || pk_bytes` byte string of length 33 to 47, returns two `Bn254Fr` obtained

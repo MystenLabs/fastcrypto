@@ -1,0 +1,18 @@
+{
+  "ephemeralPublicKey": "ALnG7hYw7z5xEUSmSNsGu7IoT3J0z77lP/zuUDzBpJIA",
+  "maxEpoch": 10,
+  "issuer": "https://oauth.sui.io",
+  "jwk": {
+    "kid": "sui-key-id",
+    "kty": "RSA",
+    "e": "AQAB",
+    "n": "wdar6dBP7b88u6o190uXBK4yPS76OxFjiHDPwOyJwJiiAE3YRq8y_pfyQVua9nEasgrPfEBzVoC5QCld8NAC88uvbNKyoLZ6w5KlFjp88q2Sfy7nAzh3I-AnjsL6zl43NZrKep4_Nmb5nJeafcEi6B5MsYYDWW1Nn26O7ob9IWRNWcaTKhOhqDzbiN_66azN-NgaP_uHjlu1xuMV0kRt-luLSTXJS3S2n8PVNCxr3Gr2oViUpP8kSa-0i5vsg3gNtSfBY97AbChwOnyazj_PoaVD6zbEC4L5gvRZJA6vyoAWF_ZumvkwC3fxcFIBnSKMlGzS_Z-bUyQDCQy_BG9AOw",
+    "alg": "RS256"
+  },
+  "response": {
+    "compressedProof": "0xf6f287cdad0ca40d404dbedd8962d5b23ed17c837c7524f806346dfcb475e8245731938849995e4869f1d906865c7c477b930a27aa5777f2feac210a36dd1122b3a9c9b58125df7322e538d37a98358eda7f11d7ac9e746ffdaa62bbcec46d2689a0b893c7670fe48b085dc8198ca945c00ae09917e3107c977cbe2383505aae",
+    "extIssAscii": "\"iss\":\"https://oauth.sui.io\",",
+    "headerJson": "{\"kid\":\"sui-key-id\",\"typ\":\"JWT\",\"alg\":\"RS256\"}",
+    "addressSeedSha256": "0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7"
+  }
+}
