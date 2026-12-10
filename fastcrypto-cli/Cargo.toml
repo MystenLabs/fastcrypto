@@ -10,7 +10,8 @@ repository = "https://github.com/MystenLabs/fastcrypto"
 
 [dependencies]
 clap = { version = "4.1.8", features = ["derive"] }
-fastcrypto = { workspace = true, features = ["copy_key", "falcon-sign"] }
+fastcrypto = { workspace = true, features = ["copy_key"] }
+fastcrypto-pq = { path = "../fastcrypto-pq", features = ["falcon-sign"] }
 fastcrypto-vdf = { workspace = true, features = ["experimental"] }
 hex = "0.4.3"
 rand.workspace = true

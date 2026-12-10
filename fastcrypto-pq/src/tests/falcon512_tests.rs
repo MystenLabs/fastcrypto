@@ -10,10 +10,36 @@ use crate::falcon512::{
     FALCON512_PRIVATE_KEY_LENGTH, FALCON512_PUBLIC_KEY_LENGTH, FALCON512_SIGNATURE_LENGTH,
 };
 use crate::falcon512_verify_tests::{parse_kat_vectors, sample, to_canonical_padded};
-use crate::test_helpers::verify_serialization;
-use crate::traits::{EncodeDecodeBase64, KeyPair, Signer, ToFromBytes, VerifyingKey};
+use fastcrypto::traits::{EncodeDecodeBase64, KeyPair, Signer, ToFromBytes, VerifyingKey};
 
 const MSG: &[u8] = b"Hello, world!";
+
+/// Mirrors `fastcrypto::tests::test_helpers::verify_serialization`, which is test-only in that
+/// crate and so cannot be imported here.
+fn verify_serialization<T>(obj: &T, expected: Option<&[u8]>)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let bytes1 = bincode::serialize(obj).unwrap();
+    let obj2: T = bincode::deserialize(&bytes1).unwrap();
+    let bytes2 = bincode::serialize(&obj2).unwrap();
+    if let Some(exp) = expected {
+        assert_eq!(bytes1, exp);
+    }
+    assert_eq!(*obj, obj2);
+    assert_eq!(bytes1, bytes2);
+    // bincode and bcs must agree so either can be used.
+    assert_eq!(bytes1, bcs::to_bytes(obj).unwrap());
+    assert_eq!(obj2, bcs::from_bytes::<T>(&bytes1).unwrap());
+    let mut bytes3 = bytes1;
+    bytes3[0] = if bytes3[0] > 100 {
+        bytes3[0] - 1
+    } else {
+        bytes3[0] + 1
+    };
+    let obj3 = bincode::deserialize::<T>(&bytes3);
+    assert!(obj3.is_err() || obj3.ok().unwrap() != *obj);
+}
 
 pub fn keys() -> Vec<Falcon512KeyPair> {
     // Seeded rng, so — like the other schemes — the same four key pairs on

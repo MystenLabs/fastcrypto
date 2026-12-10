@@ -22,6 +22,12 @@ digest.workspace = true
 serde.workspace = true
 bincode.workspace = true
 zeroize.workspace = true
+sha3.workspace = true
+
+# Falcon-512 keygen and signing (PQClean C), portable code only. Pinned exactly: falcon512::sign
+# binds internal PQClean symbols, and a bump could change the seed -> key map.
+pqcrypto-falcon = { version = "=0.4.1", default-features = false, features = ["std"], optional = true }
+pqcrypto-traits = { version = "0.3", optional = true }
 
 [features]
 # Forwards to the wrapper's verified assembly backends: NEON on aarch64, AVX2 on x86_64
@@ -29,8 +35,13 @@ zeroize.workspace = true
 native = ["mysten-mldsa-native-rs/native"]
 # ML-DSA-44. Off by default: it compiles another copy of the C into the wrapper.
 mldsa44 = ["mysten-mldsa-native-rs/mldsa44"]
+# Falcon-512 keygen and signing. Verification does not need it.
+falcon-sign = ["dep:pqcrypto-falcon", "dep:pqcrypto-traits"]
 
 [dev-dependencies]
+# The Falcon KAT test replays the NIST AES-256-CTR DRBG.
+aes = "0.8.2"
+hex = "0.4.3"
 bcs.workspace = true
 criterion = "0.5.1"
 proptest = "1.1.0"

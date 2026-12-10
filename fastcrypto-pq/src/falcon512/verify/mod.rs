@@ -29,42 +29,22 @@
 //
 //   author: Thomas Pornin <thomas.pornin@nccgroup.com>
 
-//! Self-contained Falcon-512 signature **verification**.
+//! Falcon-512 verification in pure Rust, ported from the reference implementation (license
+//! above). The 100 NIST Round-3 KATs in `tests/vectors/falcon512-KAT.rsp` gate it. Keygen and
+//! signing need Falcon's floating-point sampler and live in `sign`.
 //!
-//! A Rust port of the reference verify path (see the license notice above
-//! for provenance): Montgomery-NTT ring arithmetic with precomputed twiddle
-//! tables and no naive modular reductions on the hot path, the compressed wire codec,
-//! and SHAKE-256 hash-to-point via the `sha3` crate this workspace already
-//! pins. Its correctness is gated by the 100 NIST Round-3 KAT vectors
-//! replayed in this crate's tests, "tests/vectors/falcon512-KAT.rsp"
+//! - [`verify`] accepts both encodings, `0x29` compressed and `0x39` padded. It is for interop.
+//! - [`verify_strict`] accepts only the padded form (666 bytes, `0x39`, zero tail). Transaction
+//!   authenticators must use it, or a re-encoded signature changes the tx digest.
 //!
-//! Verification is run by the validators, so this module
-//! implements verify only. Key generation and signing need Falcon's
-//! floating-point Gaussian sampler and are out of scope here.
-//! Hypothesis: we need to own the verifier as the FIPS-206 might change its specs
-//!     and we might need to hyper personalize the verifers per interface!
-//!
-//! ## Two entry points: [`verify`] vs [`verify_strict`]
-//!
-//! - [`verify`] — permissive / interop: accepts both header families (`0x29`
-//!   compressed, `0x39` padded), i.e. any real signer's output.
-//! - [`verify_strict`] — canonical / authenticator: exactly one accepted
-//!   byte-string per signature (666 bytes, header `0x39`, zero tail). The
-//!   only entry point a transaction authenticator should use, otherwise a
-//!   re-encoded signature changes the tx digest (malleability).
-//!
-//! References:
-//! - Falcon specification: <https://falcon-sign.info/falcon.pdf>
-//! - FIPS 202 (SHAKE): <https://csrc.nist.gov/pubs/fips/202/final>
+//! Spec: <https://falcon-sign.info/falcon.pdf>
 
-// Crate-visible so `falcon512::sign` can encode keygen output with the same
-// codec the verifier parses.
+// Crate-visible so `sign` encodes keys with the codec the verifier parses.
 pub(crate) mod codec;
 mod ntt;
 mod verify;
 
-// The permissive `verify` is only referenced by the KAT tests (see the
-// module docs), so the re-export is unused in non-test builds.
+// The permissive `verify` is only used by tests.
 #[allow(unused_imports)]
 pub use self::verify::{
     derive_public_key, validate_public_key, validate_secret_key, verify, verify_strict,
@@ -75,8 +55,8 @@ pub use self::verify::{
 /// Ring degree n = 2^9.
 pub const N: usize = 512;
 
-/// The Falcon ring modulus.
-pub const Q: u32 = 12289; // it has enough roots of unities
+/// The Falcon ring modulus. q ≡ 1 mod 2n, so the negacyclic NTT exists.
+pub const Q: u32 = 12289;
 
 /// Public-key length: 1 header byte + 512 coefficients at 14 bits each.
 pub const PUBKEY_LEN: usize = 897;

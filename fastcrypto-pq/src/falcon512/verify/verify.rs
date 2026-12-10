@@ -32,15 +32,9 @@ pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     verify_512(public_key, message, signature)
 }
 
-/// Verify a Falcon-512 signature in **strict canonical form** (authenticator /
-/// consensus mode). Exactly one byte encoding per signature: 666 bytes, header
-/// `0x39`, zero tail — the PQClean `falcon-padded-512` wire format.
-///
-/// # Why?
-/// A transaction authenticator must not let two distinct byte-strings be valid
-/// encodings of the same signature: anyone could then re-encode a signed
-/// transaction in flight and change its digest (tx-malleability). One
-/// fixed-length encoding keeps the signature bytes safe to hash.
+/// Verify a Falcon-512 signature in the PQClean padded form only: 666 bytes, header `0x39`,
+/// zero tail. With one valid encoding per signature, nobody can re-encode a signed transaction
+/// and change its digest.
 pub fn verify_strict(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     if signature.len() != SIG_PADDED_LEN || signature[0] != 0x39 {
         return false;
@@ -53,14 +47,12 @@ pub fn validate_public_key(pk: &[u8]) -> bool {
     decode_pubkey(pk, &mut [0u16; N])
 }
 
-/// Derive the public key from a PQClean-format secret key
-/// (`0x59 || f || g || F`, trimmed two's-complement): h = g / f in R_q,
-/// encoded canonically. None if the key is structurally invalid or f is not invertible.
+/// Derive the public key h = g/f from a PQClean secret key (`0x59 || f || g || F`). None if the
+/// key does not decode or f is not invertible.
 ///
-/// F is only checked structurally (G is not stored, and fG − gF = q cannot
-/// be confirmed in Z_q alone); a bad F cannot make a wrong signature verify,
-/// it fails at signing time. Do not probe-sign to compensate: Falcon signers
-/// need not terminate on a degenerate basis.
+/// F is only checked structurally: fG − gF = q cannot be checked without G. A bad F fails at
+/// signing and cannot make a wrong signature verify. Do not probe-sign instead, since the signer
+/// may not terminate on a bad basis.
 pub fn derive_public_key(sk: &[u8]) -> Option<[u8; PUBKEY_LEN]> {
     // f and g pack to 512 . 6 / 8 bytes each, F to 512 . 8 / 8.
     const FG_BYTES: usize = N * 6 / 8;

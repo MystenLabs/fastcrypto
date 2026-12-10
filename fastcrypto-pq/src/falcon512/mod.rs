@@ -1,26 +1,17 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-//! This module contains an implementation of the [Falcon-512](https://falcon-sign.info) signature scheme
-//! (NIST PQC Round-3; FIPS 206 / FN-DSA is not final yet, so this ships clearly labeled pre-standard).
-//! Verification uses the in-crate Montgomery-NTT port of the reference verifier in strict canonical
-//! mode (exactly one accepted byte encoding per signature) and is always available. Signing and key
-//! generation go through PQClean C (the `sign` submodule).
+//! [Falcon-512](https://falcon-sign.info) signatures (NIST Round 3). FIPS 206 is not final, so
+//! this is pre-standard. Verification is a pure-Rust port of the reference verifier and accepts
+//! only the canonical padded encoding. Keygen and signing call PQClean behind `falcon-sign`.
 #![cfg_attr(
     feature = "falcon-sign",
     doc = r#"
-Messages can be signed and the signature can be verified again. Key
-generation draws nothing but a 48-byte seed from the given RNG and expands it
-deterministically, so — as with the other schemes — a seeded RNG reproduces
-the same key pair. [`Falcon512KeyPair::generate_from_seed`] is the canonical
-seed → key map (`@noble/post-quantum`'s `falcon512padded.keygen` agrees on
-most seeds but not all; see the `sign` module docs before relying on TS-side
-derivation). Wallets deriving from a mnemonic should go through
-[`Falcon512KeyPair::generate_from_ikm`], which produces those 48 bytes from a
-master secret with the falcon domain-separation label built in.
+Keygen expands a 48-byte seed deterministically, so a seeded RNG reproduces the key pair.
+Wallets should derive keys with [`Falcon512KeyPair::generate_from_ikm`].
 # Example
 ```rust
-# use fastcrypto::falcon512::*;
+# use fastcrypto_pq::falcon512::*;
 # use fastcrypto::traits::{KeyPair, Signer, ToFromBytes, VerifyingKey};
 use rand::thread_rng;
 let kp = Falcon512KeyPair::generate(&mut thread_rng());
@@ -51,12 +42,13 @@ assert_eq!(kp3, Falcon512KeyPair::generate_from_ikm(&ikm, b"m/44'/784'/0'"));
 pub(crate) mod verify;
 
 #[cfg(feature = "falcon-sign")]
+#[allow(unsafe_code)]
 pub mod sign;
 
-use crate::serde_helpers::BytesRepresentation;
+use fastcrypto::serde_helpers::BytesRepresentation;
 #[cfg(feature = "falcon-sign")]
-use crate::traits::{AllowedRng, KeyPair, Signer};
-use crate::{
+use fastcrypto::traits::{AllowedRng, KeyPair, Signer};
+use fastcrypto::{
     encoding::{Base64, Encoding},
     error::FastCryptoError,
     generate_bytes_representation, impl_base64_display_fmt,
@@ -67,27 +59,22 @@ use fastcrypto_derive::{SilentDebug, SilentDisplay};
 use std::fmt::{self, Debug};
 use std::str::FromStr;
 
-/// The length of a parameter
+/// Header `0x09`, then 512 coefficients at 14 bits each.
 pub const FALCON512_PUBLIC_KEY_LENGTH: usize = verify::PUBKEY_LEN; // 897
-/// The bare PQClean secret key; the public key is derived from it (h = g/f),
-/// not stored.
+/// The PQClean secret key. The public key is derived from it, not stored.
 pub const FALCON512_PRIVATE_KEY_LENGTH: usize = verify::SECKEY_LEN; // 1281
+/// A key pair serializes as its secret key.
 pub const FALCON512_KEYPAIR_LENGTH: usize = FALCON512_PRIVATE_KEY_LENGTH;
-// zero-padded signatures
+/// The padded form, the only one verification accepts.
 pub const FALCON512_SIGNATURE_LENGTH: usize = verify::SIG_PADDED_LEN; // 666
 
-/// HKDF domain-separation label for [`Falcon512KeyPair::generate_from_ikm`].
-/// It is what keeps a falcon seed from colliding with any other scheme
-/// derived off the same master secret, and it is part of the frozen
-/// mnemonic → account map: any other stack (e.g. a TS wallet expanding with
-/// `@noble/hashes`' HKDF over SHA3-256) must use this exact label to arrive
-/// at the same keys.
+/// HKDF info label for [`Falcon512KeyPair::generate_from_ikm`]. It keeps falcon seeds apart from
+/// other schemes on the same master secret. It is part of the mnemonic-to-account map, so it must
+/// never change, and other stacks must use it to derive the same keys.
 pub const FALCON512_KEYGEN_HKDF_INFO: &[u8] = b"falcon512-keygen-v1";
 
-/// Structures
 #[derive(Clone)]
 pub struct Falcon512PublicKey {
-    /// The 897-byte encoded pk (header byte `0x09`, then 512 coeffs packed at 14 bits each), i.e. (512*14)/8+1 = 897
     bytes: [u8; FALCON512_PUBLIC_KEY_LENGTH],
 }
 #[derive(SilentDebug, SilentDisplay)]
@@ -97,7 +84,6 @@ pub struct Falcon512PrivateKey {
 
 #[derive(Clone)]
 pub struct Falcon512Signature {
-    /// Inside a box
     sig: Box<[u8; FALCON512_SIGNATURE_LENGTH]>,
 }
 
@@ -144,8 +130,7 @@ impl ToFromBytes for Falcon512PublicKey {
         let bytes: [u8; FALCON512_PUBLIC_KEY_LENGTH] = bytes
             .try_into()
             .map_err(|_| FastCryptoError::InputLengthWrong(FALCON512_PUBLIC_KEY_LENGTH))?;
-        // Reject malformed keys (wrong header byte, coefficients ≥ q,
-        // non-zero padding bits) at parse time rather than at verify time.
+        // Rejects a bad header, coefficients ≥ q and non-zero padding.
         if !verify::validate_public_key(&bytes) {
             return Err(FastCryptoError::InvalidInput);
         }
@@ -182,9 +167,8 @@ impl VerifyingKey for Falcon512PublicKey {
     type Sig = Falcon512Signature;
     const LENGTH: usize = FALCON512_PUBLIC_KEY_LENGTH;
 
-    /// Strict canonical form only: 666 bytes, header `0x39`, zero tail.
-    /// Exactly one byte-string verifies per signature; see the verify module
-    /// docs for the malleability rationale.
+    /// Accepts only the padded form (666 bytes, header `0x39`, zero tail), so each signature has
+    /// one valid encoding.
     fn verify(&self, msg: &[u8], signature: &Falcon512Signature) -> Result<(), FastCryptoError> {
         if verify::verify_strict(&self.bytes, msg, signature.as_ref()) {
             Ok(())
@@ -219,9 +203,8 @@ impl ToFromBytes for Falcon512PrivateKey {
                 FALCON512_PRIVATE_KEY_LENGTH,
             ));
         }
-        // Structural decode of (f, g, F) and f invertible, i.e. the key
-        // derives a public key. No probe-signing: PQClean's signer can loop
-        // forever on adversarial key material.
+        // Checks that (f, g, F) decode and f is invertible. No probe-signing: PQClean's signer
+        // can loop forever on bad keys.
         if verify::derive_public_key(bytes).is_none() {
             return Err(FastCryptoError::InvalidInput);
         }
@@ -307,8 +290,7 @@ impl From<Falcon512PrivateKey> for Falcon512KeyPair {
     }
 }
 
-/// The bytes form of the keypair only contains the private key bytes (which
-/// embed the public key; see the module documentation).
+/// A key pair serializes as its secret key; the public key is re-derived.
 impl ToFromBytes for Falcon512KeyPair {
     fn from_bytes(bytes: &[u8]) -> Result<Self, FastCryptoError> {
         Falcon512PrivateKey::from_bytes(bytes).map(|private| private.into())
@@ -337,11 +319,9 @@ impl KeyPair for Falcon512KeyPair {
         self.private
     }
 
-    #[cfg(feature = "copy_key")]
+    // Not gated on copy_key, which this crate always enables. The bytes were validated at
+    // construction, so they are copied without another NTT check.
     fn copy(&self) -> Self {
-        // Direct field copy: the bytes were validated when `private` was
-        // constructed, and re-validating through `from_bytes` would redo the
-        // NTT consistency check for nothing.
         Falcon512KeyPair {
             public: self.public.clone(),
             private: Falcon512PrivateKey {
@@ -350,10 +330,7 @@ impl KeyPair for Falcon512KeyPair {
         }
     }
 
-    /// Generate a new key pair. All randomness is a 48-byte seed drawn from
-    /// `rng` and expanded deterministically (see [`sign::keygen_from_seed`]),
-    /// so a seeded `StdRng` reproduces the same key pair — the same seed
-    /// semantics as the other schemes.
+    /// Draws a 48-byte seed from `rng` and calls [`Self::generate_from_seed`].
     fn generate<R: AllowedRng>(rng: &mut R) -> Self {
         use zeroize::Zeroize as _;
         let mut seed = [0u8; sign::KEYGEN_SEED_LEN];
@@ -366,15 +343,11 @@ impl KeyPair for Falcon512KeyPair {
 
 #[cfg(feature = "falcon-sign")]
 impl Falcon512KeyPair {
-    /// Derive the key pair for `seed`. This is the stable derivation contract
-    /// for wallet recovery: unlike `generate(&mut StdRng::from_seed(..))`, it
-    /// does not additionally depend on the rand crate keeping `StdRng`'s
-    /// ChaCha12 stream stable across versions. Wallets deriving from a
-    /// master secret should prefer [`Self::generate_from_ikm`], which
-    /// produces the 48 bytes with domain separation built in.
+    /// Derives the key pair for `seed`. Use this rather than `generate` with a seeded `StdRng`
+    /// when keys must be recoverable: it does not depend on `StdRng`'s stream staying the same
+    /// across rand versions.
     pub fn generate_from_seed(seed: &[u8; sign::KEYGEN_SEED_LEN]) -> Self {
-        // Keygen returns both halves, so skip the re-derivation `.into()`
-        // would do.
+        // Keygen returns the public key too, so it is not re-derived.
         let (sk, pk) = sign::keygen_from_seed(seed);
         Falcon512KeyPair {
             public: Falcon512PublicKey { bytes: pk },
@@ -384,14 +357,12 @@ impl Falcon512KeyPair {
         }
     }
 
-    /// Derive the key pair for a master secret: HKDF-SHA3-256 expands `ikm`
-    /// under the fixed [`FALCON512_KEYGEN_HKDF_INFO`] label into the 48-byte
-    /// keygen seed for [`Self::generate_from_seed`]. The fixed label
-    /// domain-separates falcon from every other scheme derived off the same
-    /// secret; per-account context (e.g. a derivation path) goes in `salt`.
-    pub fn generate_from_ikm(ikm: &crate::hmac::HkdfIkm, salt: &[u8]) -> Self {
+    /// Derives the key pair for a master secret: HKDF-SHA3-256 expands `ikm` under
+    /// [`FALCON512_KEYGEN_HKDF_INFO`] into the seed for [`Self::generate_from_seed`]. Per-account
+    /// context, such as a derivation path, goes in `salt`.
+    pub fn generate_from_ikm(ikm: &fastcrypto::hmac::HkdfIkm, salt: &[u8]) -> Self {
         use zeroize::Zeroize as _;
-        let mut seed = crate::hmac::hkdf_sha3_256(
+        let mut seed = fastcrypto::hmac::hkdf_sha3_256(
             ikm,
             salt,
             FALCON512_KEYGEN_HKDF_INFO,
@@ -418,9 +389,8 @@ impl FromStr for Falcon512KeyPair {
 
 #[cfg(feature = "falcon-sign")]
 impl Signer<Falcon512Signature> for Falcon512KeyPair {
-    /// Signing assumes the key bytes were validated at construction
-    /// (`from_bytes` or `generate`); PQClean's signer may reject or fail to
-    /// terminate on key material that never went through those paths.
+    /// Assumes the key was validated at construction. PQClean's signer may not terminate on
+    /// other key material.
     fn sign(&self, msg: &[u8]) -> Falcon512Signature {
         let sk = self.private.bytes[..]
             .try_into()

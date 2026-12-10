@@ -8,7 +8,6 @@ use fastcrypto::{
     ed25519::{Ed25519KeyPair, Ed25519PrivateKey, Ed25519PublicKey, Ed25519Signature},
     encoding::{Encoding, Hex},
     error::FastCryptoError,
-    falcon512::{Falcon512KeyPair, Falcon512PrivateKey, Falcon512PublicKey, Falcon512Signature},
     secp256k1::{
         recoverable::Secp256k1RecoverableSignature, Secp256k1KeyPair, Secp256k1PrivateKey,
         Secp256k1PublicKey, Secp256k1Signature,
@@ -18,6 +17,9 @@ use fastcrypto::{
         Secp256r1PublicKey, Secp256r1Signature,
     },
     traits::{KeyPair, RecoverableSigner, ToFromBytes, VerifyRecoverable, VerifyingKey},
+};
+use fastcrypto_pq::falcon512::{
+    Falcon512KeyPair, Falcon512PrivateKey, Falcon512PublicKey, Falcon512Signature,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;

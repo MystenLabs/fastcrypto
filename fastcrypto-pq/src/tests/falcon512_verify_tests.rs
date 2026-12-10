@@ -78,12 +78,8 @@ pub fn parse_kat_vectors() -> Vec<KatVector> {
     vectors
 }
 
-/// Rewrite a natural-length KAT signature into the canonical padded form that
-/// strict verification accepts. To do so, flip the header family nibble
-/// `0x29 -> 0x39` and zero-pad to 666 bytes. It works because the header byte
-/// is not hashed (hash-to-point absorbs only `nonce || message`) and the
-/// padded body encoding is the same compressed bitstream with a zero tail.
-/// This works well for us, as we need to have our own headers, possibly 0x08
+/// Turns a KAT signature into the padded form: header `0x29 -> 0x39`, zero-pad to 666 bytes. This
+/// is valid because the header is not hashed and the padded body is the same bitstream.
 pub fn to_canonical_padded(sig: &[u8]) -> Vec<u8> {
     assert_eq!(sig[0], 0x29, "KAT signatures use the compressed header");
     assert!(sig.len() <= SIG_PADDED_LEN, "vector too long to pad");
