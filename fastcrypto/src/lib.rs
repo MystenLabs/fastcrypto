@@ -28,7 +28,7 @@ pub mod secp256r1_tests;
 #[path = "tests/secp256r1_recoverable_tests.rs"]
 pub mod secp256r1_recoverable_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "experimental"))]
 #[path = "tests/secp384r1_tests.rs"]
 pub mod secp384r1_tests;
 
@@ -125,7 +125,6 @@ pub mod private_seed;
 pub mod rsa;
 pub mod secp256k1;
 pub mod secp256r1;
-pub mod secp384r1;
 pub mod serde_helpers;
 pub mod signature_service;
 pub mod slip10;
@@ -135,3 +134,6 @@ pub mod vrf;
 
 #[cfg(feature = "experimental")]
 pub mod bulletproofspp;
+
+#[cfg(feature = "experimental")]
+pub mod secp384r1;
