@@ -26,9 +26,9 @@ whose lemmas are in `Proofs/Vector.lean`. The Pascal matrix (`pascalMatrix`) has
    with `r` the number of values left, if `height * columns.len()` fits in a `usize`.
 2. **`matrix_new_panics`.** On any other input, `LazyPascalMatrixMultiplier::new` panics. So `new`
    returns exactly on the valid inputs.
-3. **`pascal_matrix_superinvertible`.** Over a field whose characteristic is `0` or at least `W`,
-   any `h` columns of the Pascal matrix with `h` rows and `W` columns are linearly independent: the
-   square matrix they make has a nonzero determinant (`SuperInvertible`).
+3. **`pascal_matrix_superinvertible`.** Over a field whose characteristic is at least `W`, any `h`
+   columns of the Pascal matrix with `h` rows and `W` columns are linearly independent: the square
+   matrix they make has a nonzero determinant (`SuperInvertible`).
 
 The bound in 1 holds in Rust whenever `C` is not zero-sized: the columns hold at least
 `height * columns.len()` values of `C` in memory.

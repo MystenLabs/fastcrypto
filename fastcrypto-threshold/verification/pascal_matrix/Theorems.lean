@@ -56,7 +56,7 @@ theorem matrix_new_panics {C : Type} (hpop : VecPopReturnsLast) (copy : core.mar
   matrix_new_fails hpop copy add height columns h
 
 /-- The Pascal matrix with `h` rows and `W` columns is super-invertible over every field `F` whose
-characteristic is `0` or at least `W`: any `h` of its columns are linearly independent over `F`.
+characteristic is at least `W`: any `h` of its columns are linearly independent over `F`.
 
 `Presignatures::new` multiplies columns of `W` nonces with `h = W - (t - 1)` rows, over the scalar
 field `F` of secp256k1, whose characteristic is a prime larger than `2²⁵⁵`. The scalars and the
@@ -66,7 +66,7 @@ entries of a column, so at least `h` are honest, and their columns of the matrix
 independent. So for any values the adversary chooses, the `h` outputs range over all of `Fʰ` as the
 honest entries do, each output being reached by the same number of honest entries. -/
 theorem pascal_matrix_superinvertible {F : Type} [Field F] (h W : ℕ)
-    (hW : ringChar F = 0 ∨ W ≤ ringChar F) :
+    (hW : W ≤ ringChar F) :
     SuperInvertible ((pascalMatrix h W).map (Nat.cast : ℕ → F)) :=
   pascal_superinvertible h W hW
 

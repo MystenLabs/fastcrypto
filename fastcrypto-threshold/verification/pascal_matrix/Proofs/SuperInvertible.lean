@@ -4,8 +4,7 @@ import Mathlib.RingTheory.Polynomial.Pochhammer
 import pascal_matrix.Spec
 
 /-!
-The Pascal matrix is super-invertible over a field whose characteristic is `0` or at least its
-width. Row `i` of the Pascal matrix is the polynomial `(x + i choose i)` evaluated at the columns
+The Pascal matrix is super-invertible over a field whose characteristic is at least its width. Row `i` of the Pascal matrix is the polynomial `(x + i choose i)` evaluated at the columns
 `x = 0, 1, …`, and `i! • (x + i choose i) = (x + 1)(x + 2)⋯(x + i)` is a monic polynomial of degree
 `i` in `x`. So any `h` columns of the first `h` rows make a Vandermonde matrix at distinct points,
 times an invertible diagonal matrix, and the Vandermonde determinant is not zero.
@@ -17,18 +16,15 @@ namespace PascalMatrixProofs
 
 variable {F : Type _} [Field F]
 
-/-- `(m : F) ≠ 0` for `0 < m < W` when the characteristic of `F` is `0` or at least `W`. -/
-lemma natCast_ne_zero_of_lt {W : ℕ} (hW : ringChar F = 0 ∨ W ≤ ringChar F) {m : ℕ}
-    (h0 : 0 < m) (hm : m < W) : (m : F) ≠ 0 := by
+/-- `(m : F) ≠ 0` for `0 < m < W` when the characteristic of `F` is at least `W`. -/
+lemma natCast_ne_zero_of_lt {W : ℕ} (hW : W ≤ ringChar F) {m : ℕ} (h0 : 0 < m) (hm : m < W) :
+    (m : F) ≠ 0 := by
   rw [Ne, ringChar.spec]
-  rcases hW with h | h
-  · rw [h, zero_dvd_iff]; omega
-  · intro hd; have := Nat.le_of_dvd h0 hd; omega
+  intro hd; have := Nat.le_of_dvd h0 hd; omega
 
-/-- Distinct naturals below `W` stay distinct in `F` when its characteristic is `0` or at least
-`W`. -/
-lemma natCast_inj_of_lt {W : ℕ} (hW : ringChar F = 0 ∨ W ≤ ringChar F) {a b : ℕ} (ha : a < W)
-    (hb : b < W) (h : (a : F) = b) : a = b := by
+/-- Distinct naturals below `W` stay distinct in `F` when its characteristic is at least `W`. -/
+lemma natCast_inj_of_lt {W : ℕ} (hW : W ≤ ringChar F) {a b : ℕ} (ha : a < W) (hb : b < W)
+    (h : (a : F) = b) : a = b := by
   wlog hab : a ≤ b generalizing a b
   · exact (this hb ha h.symm (by omega)).symm
   by_contra hne
@@ -43,7 +39,7 @@ lemma factorial_mul_choose_eq_eval (i k : ℕ) :
     ascPochhammer_nat_eq_natCast_ascFactorial, Nat.ascFactorial_eq_factorial_mul_choose,
     Nat.add_comm k i, Nat.cast_mul]
 
-lemma pascal_superinvertible (h W : ℕ) (hW : ringChar F = 0 ∨ W ≤ ringChar F) :
+lemma pascal_superinvertible (h W : ℕ) (hW : W ≤ ringChar F) :
     SuperInvertible ((pascalMatrix h W).map (Nat.cast : ℕ → F)) := by
   intro s hs
   -- The columns `s j` give the distinct points `s j + 1` of `F`.
