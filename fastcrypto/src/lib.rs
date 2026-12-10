@@ -28,6 +28,10 @@ pub mod secp256r1_tests;
 #[path = "tests/secp256r1_recoverable_tests.rs"]
 pub mod secp256r1_recoverable_tests;
 
+#[cfg(all(test, feature = "experimental"))]
+#[path = "tests/secp384r1_tests.rs"]
+pub mod secp384r1_tests;
+
 #[cfg(test)]
 #[path = "tests/bls12381_tests.rs"]
 pub mod bls12381_tests;
@@ -130,3 +134,6 @@ pub mod vrf;
 
 #[cfg(feature = "experimental")]
 pub mod bulletproofspp;
+
+#[cfg(feature = "experimental")]
+pub mod secp384r1;

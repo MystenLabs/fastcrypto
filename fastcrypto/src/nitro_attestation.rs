@@ -25,7 +25,7 @@ use x509_parser::{certificate::X509Certificate, prelude::FromDer};
 
 #[cfg(test)]
 #[path = "tests/nitro_attestation_tests.rs"]
-mod nitro_attestation_tests;
+pub(crate) mod nitro_attestation_tests;
 
 /// Maximum length of the certificate chain. This is to limit the absolute upper bound on execution.
 const MAX_CERT_CHAIN_LENGTH: usize = 10;
