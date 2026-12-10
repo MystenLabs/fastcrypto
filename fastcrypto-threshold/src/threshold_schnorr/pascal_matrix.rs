@@ -8,9 +8,6 @@ use std::ops::AddAssign;
 /// `k`, so entry `i` of the product with the column `x` is `∑ₖ (i + k choose i) · x[k]`. Computing
 /// the next entry takes `x.len() - 1` additions.
 /// The construction is from <https://eprint.iacr.org/2023/1175.pdf>.
-///
-/// `+=` on `C` must be the addition of a commutative monoid, as it is for scalars and group
-/// elements: the multiplier adds the terms in its own order.
 pub struct LazyPascalVectorMultiplier<C> {
     height: usize,
     buffer: Vec<C>,
@@ -60,8 +57,8 @@ impl<C: Copy + AddAssign> Iterator for LazyPascalVectorMultiplier<C> {
 impl<C: Copy + AddAssign> ExactSizeIterator for LazyPascalVectorMultiplier<C> {}
 
 /// Lazy evaluation of the products of the Pascal matrix with each column of a matrix, returning one
-/// entry at a time. See [LazyPascalVectorMultiplier] for the Pascal matrix and the requirement on
-/// `+=`. Computing the next entry takes `w - 1` additions, where `w` is the length of the columns.
+/// entry at a time. See [LazyPascalVectorMultiplier] for the Pascal matrix. Computing the next
+/// entry takes `w - 1` additions, where `w` is the length of the columns.
 /// The construction is from <https://eprint.iacr.org/2023/1175.pdf>.
 ///
 /// Over a prime field whose characteristic is at least `w`, any `height` columns of the first
