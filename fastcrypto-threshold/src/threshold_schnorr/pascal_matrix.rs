@@ -3,10 +3,8 @@
 
 use std::ops::AddAssign;
 
-/// Lazy evaluation of the product of the Pascal matrix with a column, returning one entry at a
-/// time. The Pascal matrix has the binomial coefficient `(i + k choose i)` in row `i` and column
-/// `k`, so entry `i` of the product with the column `x` is `∑ₖ (i + k choose i) · x[k]`. Computing
-/// the next entry takes `x.len() - 1` additions.
+/// Lazy evaluation of Pascal matrix-vector multiplication, returning one element at a time.
+/// Computing the next element takes h - 1 group additions, where h is the height of the input column.
 /// The construction is from <https://eprint.iacr.org/2023/1175.pdf>.
 pub struct LazyPascalVectorMultiplier<C> {
     height: usize,
@@ -15,8 +13,7 @@ pub struct LazyPascalVectorMultiplier<C> {
 }
 
 impl<C: Copy + AddAssign> LazyPascalVectorMultiplier<C> {
-    /// Create a new lazy Pascal vector iterator that will yield `height` elements: the first
-    /// `height` entries of the product of the Pascal matrix with `vector`, and then `None`.
+    /// Create a new lazy Pascal vector iterator that will yield `height` elements, and then `None`.
     /// Panics if the input vector is shorter than `height` or if `height` is zero.
     pub fn new(height: usize, vector: Vec<C>) -> Self {
         assert!(height <= vector.len() && height > 0);
@@ -56,12 +53,11 @@ impl<C: Copy + AddAssign> Iterator for LazyPascalVectorMultiplier<C> {
 
 impl<C: Copy + AddAssign> ExactSizeIterator for LazyPascalVectorMultiplier<C> {}
 
-/// Lazy evaluation of the products of the Pascal matrix with each column of a matrix, returning one
-/// entry at a time. See [LazyPascalVectorMultiplier] for the Pascal matrix. Computing the next
-/// entry takes `w - 1` additions, where `w` is the length of the columns.
+/// Lazy evaluation of Pascal matrix multiplication, returning one element at a time.
+/// Computing the next element takes h - 1 group additions, where h is the height of the given columns.
 /// The construction is from <https://eprint.iacr.org/2023/1175.pdf>.
 ///
-/// The prime field order must be at least `w`, so that the matrix is super-invertible.
+/// The prime field order must be at least h, so that the matrix is super-invertible.
 pub struct LazyPascalMatrixMultiplier<C> {
     height: usize,
     buffers: Vec<Vec<C>>,
@@ -69,9 +65,8 @@ pub struct LazyPascalMatrixMultiplier<C> {
 }
 
 impl<C: Copy + AddAssign> LazyPascalMatrixMultiplier<C> {
-    /// Create a new lazy Pascal matrix iterator that will yield `height * columns.len()` elements:
-    /// the first `height` entries of the product of the Pascal matrix with each column, starting
-    /// with the last column, and then `None`.
+    /// Create a new lazy Pascal matrix iterator that will yield `height * columns.len()` elements,
+    /// `height` for each column, starting with the last column, and then `None`.
     /// Panics if
     /// * `columns` is empty,
     /// * if the columns are not all of the same length that is at least `height`,

@@ -29,7 +29,7 @@ structure core.ops.arith.AddAssign (Self : Type _) (Rhs : Type _) where
   add_assign : Self → Rhs → Result Self
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalVectorMultiplier]
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 11:0-15:1
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 9:0-13:1
     Visibility: public -/
 structure threshold_schnorr.pascal_matrix.LazyPascalVectorMultiplier (C :
   Type _) where
@@ -38,7 +38,7 @@ structure threshold_schnorr.pascal_matrix.LazyPascalVectorMultiplier (C :
   counter : Std.Usize
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier]
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 65:0-69:1
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 61:0-65:1
     Visibility: public -/
 structure threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier (C :
   Type _) where
