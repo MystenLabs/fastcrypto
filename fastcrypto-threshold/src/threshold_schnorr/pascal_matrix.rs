@@ -61,10 +61,7 @@ impl<C: Copy + AddAssign> ExactSizeIterator for LazyPascalVectorMultiplier<C> {}
 /// entry takes `w - 1` additions, where `w` is the length of the columns.
 /// The construction is from <https://eprint.iacr.org/2023/1175.pdf>.
 ///
-/// Over a prime field whose characteristic is at least `w`, any `height` columns of the first
-/// `height` rows of the Pascal matrix are linearly independent: the matrix is super-invertible. So
-/// if at least `height` entries of a column are uniformly random, independent of each other and of
-/// the other entries, the `height` outputs for that column are uniformly random.
+/// The prime field order must be at least `w`, so that the matrix is super-invertible.
 pub struct LazyPascalMatrixMultiplier<C> {
     height: usize,
     buffers: Vec<Vec<C>>,

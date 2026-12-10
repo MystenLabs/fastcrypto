@@ -38,7 +38,7 @@ structure threshold_schnorr.pascal_matrix.LazyPascalVectorMultiplier (C :
   counter : Std.Usize
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier]
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 68:0-72:1
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 65:0-69:1
     Visibility: public -/
 structure threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier (C :
   Type _) where

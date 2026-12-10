@@ -166,7 +166,7 @@ def
 }
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}::new]: loop body 0:
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 88:8-90:9
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 85:8-87:9
     Visibility: public -/
 @[rust_loop_body]
 def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.new_loop.body
@@ -184,7 +184,7 @@ def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.new_loop.body
     ok (cont iter1)
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}::new]: loop 0:
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 88:8-90:9
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 85:8-87:9
     Visibility: public -/
 @[rust_loop]
 def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.new_loop
@@ -199,7 +199,7 @@ def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.new_loop
     iter
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}::new]:
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 85:4-96:5
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 82:4-93:5
     Visibility: public -/
 def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.new
   {C : Type _} (coremarkerCopyInst : core.marker.Copy C)
@@ -218,7 +218,7 @@ def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.new
   ok { height, buffers := columns1, current_vector := lpvm }
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}::remaining]:
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 98:4-100:5 -/
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 95:4-97:5 -/
 def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.remaining
   {C : Type _} (coremarkerCopyInst : core.marker.Copy C)
   (coreopsarithAddAssignInst : core.ops.arith.AddAssign C C)
@@ -233,7 +233,7 @@ def threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.remaining
   i + i2
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{impl core::iter::traits::iterator::Iterator<C> for fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}::size_hint]:
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 115:4-118:5
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 112:4-115:5
     Visibility: public -/
 def
   threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.Insts.CoreIterTraitsIteratorIterator.size_hint
@@ -248,7 +248,7 @@ def
   ok (remaining, some remaining)
 
 /-- [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{impl core::iter::traits::iterator::Iterator<C> for fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}::next]:
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 106:4-113:5
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 103:4-110:5
     Visibility: public -/
 def
   threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.Insts.CoreIterTraitsIteratorIterator.next
@@ -280,7 +280,7 @@ def
   ok (o, { self with buffers := v, current_vector := lpvm1 })
 
 /-- Trait implementation: [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{impl core::iter::traits::iterator::Iterator<C> for fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}]
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 103:0-119:1 -/
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 100:0-116:1 -/
 @[reducible]
 impl_def
   threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.Insts.CoreIterTraitsIteratorIterator
@@ -294,7 +294,7 @@ impl_def
 }
 
 /-- Trait implementation: [fastcrypto_threshold::threshold_schnorr::pascal_matrix::{impl core::iter::traits::exact_size::ExactSizeIterator<C> for fastcrypto_threshold::threshold_schnorr::pascal_matrix::LazyPascalMatrixMultiplier<C>}]
-    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 121:0-121:80 -/
+    Source: 'fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs', lines 118:0-118:80 -/
 @[reducible]
 def
   threshold_schnorr.pascal_matrix.LazyPascalMatrixMultiplier.Insts.CoreIterTraitsExact_sizeExactSizeIterator
