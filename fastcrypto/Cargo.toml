@@ -30,6 +30,10 @@ auto_ops = "0.3.0"
 derive_more = "0.99.16"
 p256 = { version = "0.13.2", features = ["ecdsa"] }
 p384 = { version = "0.13", default-features = false, features = ["ecdsa", "sha384"] }
+# ECDSA over secp521r1 (NIST P-521), only with the secp521r1 feature since it builds AWS-LC with a C
+# compiler. ring has no P-521. 1.14 added UnparsedPublicKey::parse and 1.15 the X.509 encoding of a
+# parsed key, which the tests use.
+aws-lc-rs = { version = "1.15", optional = true }
 ciborium = "0.2"
 rustls-pki-types = "1"
 x509-parser = { version = "0.17", features = ["verify"] }
@@ -134,6 +138,10 @@ aes = ["dep:aes", "dep:cbc", "dep:aes-gcm", "dep:ctr", "dep:aes-gcm-siv"]
 # Needs to be enabled for wasm targets.
 wasm = ["dep:getrandom"]
 
+# ECDSA over secp521r1 (NIST P-521), with aws-lc-rs. It compiles AWS-LC, a C library, so it needs a C
+# compiler.
+secp521r1 = ["dep:aws-lc-rs"]
+
 [dev-dependencies]
 criterion = "0.5.1"
 # The test-vectors feature provides known multiples of the generator for the secp256k1 group tests.
@@ -153,3 +161,6 @@ ark-bls12-381 = "0.4.0"
 p256 = { version = "0.13.2", features = ["test-vectors"] }
 # Independent BLAKE2b implementation, used as a test oracle for Blake2b256.
 blake2b_simd = "1.0.4"
+# Independent P-521 ECDSA implementation, used as a test oracle for secp521r1. 0.13.0 and 0.13.1 are
+# yanked.
+p521 = { version = "0.13.3", default-features = false, features = ["ecdsa"] }
