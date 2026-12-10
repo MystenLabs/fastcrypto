@@ -71,9 +71,6 @@ impl<C: Copy + AddAssign> LazyPascalMatrixMultiplier<C> {
     /// * `columns` is empty,
     /// * if the columns are not all of the same length that is at least `height`,
     /// * if `height` is zero.
-    ///
-    /// `len()` requires `height * columns.len()` to fit in a `usize`, which holds unless `C` is
-    /// zero-sized.
     pub fn new(height: usize, columns: Vec<Vec<C>>) -> Self {
         let mut buffers = columns;
         let last = buffers.pop().unwrap();
