@@ -1,10 +1,14 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+use fastcrypto::rsa::{Base64UrlUnpadded, Encoding};
 use fastcrypto::{error::FastCryptoResult, jwt_utils::JWTHeader};
 use reqwest::Client;
 use serde_json::Value;
 
+use super::sha256_transcripts::{
+    append_fixed_width_be, append_length_prefixed_padded_bytes, sha256_low_253,
+};
 use super::utils::split_to_two_frs;
 use crate::bn254::poseidon::poseidon_merkle_tree;
 use crate::bn254::zk_login_api::CircuitVersion;
@@ -15,7 +19,7 @@ use crate::zk_login_utils::{
 };
 pub use ark_bn254::{Bn254, Fr as Bn254Fr};
 pub use ark_ff::ToConstraintField;
-use ark_ff::Zero;
+use ark_ff::{PrimeField, Zero};
 use ark_groth16::Proof;
 pub use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use fastcrypto::error::FastCryptoError;
@@ -25,6 +29,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_with::{DeserializeAs, IfIsHumanReadable, Same, SerializeAs};
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::collections::HashMap;
 use std::error::Error;
@@ -36,7 +41,7 @@ use std::sync::RwLock;
 type ModulusHashKey = (Vec<u8>, u16);
 
 /// JWKs rotate occasionally, so caching by (modulus bytes, max_rsa_bits) avoids recomputing
-/// bit-packing + poseidon hash on every verification.
+/// bit-packing + poseidon hash on every verification. For V1 circuit verification only
 static MODULUS_HASH_CACHE: Lazy<RwLock<HashMap<ModulusHashKey, Bn254Fr>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
@@ -419,21 +424,33 @@ pub struct JWKReader {
 }
 
 impl JWK {
+    const ALGORITHM: &str = "RS256";
+
     /// Parse JWK from the reader struct.
     pub fn from_reader(reader: JWKReader) -> FastCryptoResult<Self> {
-        let trimmed_e = trim(reader.e);
-        // Microsoft does not contain alg field in JWK, so here we only check if it equals to RS256 only if alg field is present.
-        if (reader.alg.is_some() && reader.alg != Some("RS256".to_string()))
-            || reader.kty != "RSA"
-            || trimmed_e != "AQAB"
-        {
+        let jwk = Self {
+            kty: reader.kty,
+            e: trim(reader.e),
+            n: trim(reader.n),
+            // Some providers, such as Microsoft, omit alg from their JWKs.
+            alg: reader.alg.unwrap_or_else(|| Self::ALGORITHM.to_string()),
+        };
+        jwk.validate()?;
+        Ok(jwk)
+    }
+
+    /// Check that the JWK specifies RSA, RS256, and exponent 65537.
+    pub(super) fn validate(&self) -> FastCryptoResult<()> {
+        if self.kty != "RSA" || self.e != "AQAB" || self.alg != Self::ALGORITHM {
             return Err(FastCryptoError::InvalidInput);
         }
-        Ok(Self {
-            kty: reader.kty,
-            e: trimmed_e,
-            n: trim(reader.n),
-            alg: "RS256".to_string(),
+        Ok(())
+    }
+
+    /// Decode the RSA modulus from unpadded Base64URL into big-endian bytes.
+    pub(super) fn decode_modulus(&self) -> FastCryptoResult<Vec<u8>> {
+        Base64UrlUnpadded::decode_vec(&self.n).map_err(|_| {
+            FastCryptoError::GeneralError("Invalid Base64 encoded jwk modulus".to_string())
         })
     }
 }
@@ -522,23 +539,21 @@ pub struct Claim {
     index_mod_4: u8,
 }
 
-/// A struct of parsed JWT details, consists of kid, header, iss.
+/// A struct of parsed JWT details, consists of kid and iss.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct JWTDetails {
     kid: String,
-    header: String,
     iss: String,
 }
 
 impl JWTDetails {
     /// Read in the Claim and header string. Parse and validate kid, header, iss as JWT details.
     pub fn new(header_base64: &str, claim: &Claim) -> Result<Self, FastCryptoError> {
-        let header = JWTHeader::new(header_base64)?;
         let ext_claim = decode_base64_url(&claim.value, &claim.index_mod_4)?;
+        let iss = verify_extended_claim(&ext_claim, ISS)?;
         Ok(JWTDetails {
-            kid: header.kid,
-            header: header_base64.to_string(),
-            iss: verify_extended_claim(&ext_claim, ISS)?,
+            kid: JWTHeader::new(header_base64)?.kid,
+            iss,
         })
     }
 }
@@ -606,9 +621,9 @@ impl ZkLoginInputs {
         &self.jwt_details.iss
     }
 
-    /// Get the zk login proof.
-    pub fn get_proof(&self) -> &ZkLoginProof {
-        &self.proof_points
+    /// Get the proof after the point checks.
+    pub fn get_proof(&self) -> FastCryptoResult<Proof<Bn254>> {
+        self.proof_points.as_arkworks()
     }
 
     /// Get the address seed string.
@@ -616,72 +631,146 @@ impl ZkLoginInputs {
         &self.address_seed
     }
 
-    /// Calculate the poseidon hash from selected fields from inputs, along with the ephemeral pubkey.
-    pub fn calculate_all_inputs_hash(
+    /// Calculate the V1 circuit's single public input using Poseidon.
+    pub fn calculate_all_inputs_hash_v1(
         &self,
         eph_pk_bytes: &[u8],
         modulus: &[u8],
         max_epoch: u64,
-        version: CircuitVersion,
     ) -> Result<Bn254Fr, FastCryptoError> {
-        let config = version.config();
+        let config = CircuitVersion::V1.config();
         if self.header_base64.len() > config.max_header_len_b64 as usize {
             return Err(FastCryptoError::GeneralError("Header too long".to_string()));
         }
 
-        let addr_seed = (&self.address_seed).into();
         let (first, second) = split_to_two_frs(eph_pk_bytes)?;
+        let addr_seed = (&self.address_seed).into();
         let max_epoch_f = (&Bn254FrElement::from_str(&max_epoch.to_string())?).into();
+        let index_mod_4_f =
+            (&Bn254FrElement::from_str(&self.iss_base64_details.index_mod_4.to_string())?).into();
+        let iss_base64_f =
+            hash_ascii_str_to_field(&self.iss_base64_details.value, config.max_iss_len)?;
         let header_f = hash_ascii_str_to_field(&self.header_base64, config.max_header_len_b64)?;
         let modulus_f = cached_modulus_hash(modulus, config.max_rsa_bits)?;
-
-        match version {
-            CircuitVersion::V1 => {
-                let index_mod_4_f =
-                    (&Bn254FrElement::from_str(&self.iss_base64_details.index_mod_4.to_string())?)
-                        .into();
-                let iss_base64_f =
-                    hash_ascii_str_to_field(&self.iss_base64_details.value, config.max_iss_len)?;
-                poseidon_zk_login(&[
-                    first,
-                    second,
-                    addr_seed,
-                    max_epoch_f,
-                    iss_base64_f,
-                    index_mod_4_f,
-                    header_f,
-                    modulus_f,
-                ])
-            }
-            CircuitVersion::V2 => {
-                let iss_f = self.hash_iss_decoded(config.max_iss_len)?;
-                let rsa_num_bits = BigUint::from_bytes_be(modulus).bits();
-                let rsa_num_bits_f = (&Bn254FrElement::from_str(&rsa_num_bits.to_string())?).into();
-                poseidon_zk_login(&[
-                    first,
-                    second,
-                    addr_seed,
-                    max_epoch_f,
-                    iss_f,
-                    header_f,
-                    modulus_f,
-                    rsa_num_bits_f,
-                ])
-            }
-        }
-    }
-
-    /// Hash the v2 circuit's `iss_F`: the *decoded* extended iss claim (e.g. `,"iss":"https://...",`),
-    /// obtained by base64-decoding `iss_base64_details` at its `index_mod_4` offset. This differs
-    /// from v1, which hashes the raw base64 value directly.
-    fn hash_iss_decoded(&self, max_len: u16) -> FastCryptoResult<Bn254Fr> {
-        let ext_iss = decode_base64_url(
-            &self.iss_base64_details.value,
-            &self.iss_base64_details.index_mod_4,
-        )?;
-        hash_ascii_str_to_field(&ext_iss, max_len)
+        poseidon_zk_login(&[
+            first,
+            second,
+            addr_seed,
+            max_epoch_f,
+            iss_base64_f,
+            index_mod_4_f,
+            header_f,
+            modulus_f,
+        ])
     }
 }
+
+/// All inputs required for V2 proof verification. V2 carries the exact decoded extended issuer
+/// claim instead of a base64-encoded JWT payload fragment.
+#[serde_with::serde_as]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZkLoginInputsV2 {
+    /// A 128-byte compressed proof, represented in JSON as "0x" followed by 256 hex characters.
+    #[schemars(with = "String")]
+    compressed_proof: ZkLoginProofV2,
+    ext_iss_ascii: String,
+    /// The decoded JWT header (JSON text). The circuit hashes its base64url form.
+    header_json: String,
+    /// The complete SHA-256 address seed, represented in JSON as "0x" followed by 64 hex characters.
+    #[serde_as(as = "serde_with::IfIsHumanReadable<fastcrypto::encoding::Hex>")]
+    #[schemars(with = "String")]
+    address_seed_sha256: [u8; 32],
+}
+
+impl ZkLoginInputsV2 {
+    /// Borrow the proof after the subgroup check.
+    /// G1 has cofactor 1. Thus, only the G2 point `b` needs the check.
+    pub(super) fn get_proof(&self) -> FastCryptoResult<&Proof<Bn254>> {
+        let proof = &self.compressed_proof.0;
+        if !proof.b.is_in_correct_subgroup_assuming_on_curve() {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        Ok(proof)
+    }
+
+    /// Calculate the V2 circuit's single public input.
+    /// Call [Self::parse_iss_and_kid] first to validate the issuer and header.
+    pub(super) fn calculate_all_inputs_hash(
+        &self,
+        eph_pubkey_hash: &[u8; 32],
+        modulus: &[u8],
+        max_epoch: u64,
+    ) -> Result<Bn254Fr, FastCryptoError> {
+        let transcript =
+            self.encode_public_inputs_transcript(eph_pubkey_hash, modulus, max_epoch)?;
+        Ok(Bn254Fr::from_be_bytes_mod_order(&sha256_low_253(
+            &transcript,
+        )))
+    }
+
+    /// Check the issuer and header against the circuit limits, then extract the issuer and key ID.
+    pub(super) fn parse_iss_and_kid(&self) -> Result<(String, String), FastCryptoError> {
+        let config = CircuitVersion::V2.config();
+        if self.ext_iss_ascii.is_empty()
+            || self.ext_iss_ascii.len() > usize::from(config.max_iss_len)
+            || !self.ext_iss_ascii.is_ascii()
+        {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        let header_base64_len = Base64UrlUnpadded::encoded_len(self.header_json.as_bytes());
+        if header_base64_len > usize::from(config.max_header_len_b64) {
+            return Err(FastCryptoError::GeneralError("Header too long".to_string()));
+        }
+        let iss = parse_v2_ext_iss(&self.ext_iss_ascii)?;
+        let kid = JWTHeader::from_json(self.header_json.as_bytes())?.kid;
+        Ok((iss, kid))
+    }
+
+    /// Mirrors [`encodePublicInputsTranscript`](https://github.com/MystenLabs/zklogin-circuits/blob/98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b/src/lib/sha256Transcripts.ts#L127-L146).
+    /// Append the 32-byte key commitment, 32-byte address seed, and big-endian epoch.
+    /// Prefix the issuer and unpadded base64url header with their original lengths
+    /// as big-endian u16s, then right-pad each field to its circuit width.
+    /// Left-pad the RSA modulus to the circuit's modulus width.
+    fn encode_public_inputs_transcript(
+        &self,
+        eph_pubkey_hash: &[u8; 32],
+        modulus: &[u8],
+        max_epoch: u64,
+    ) -> FastCryptoResult<Vec<u8>> {
+        let config = CircuitVersion::V2.config();
+        let max_modulus_len = usize::from(config.max_rsa_bits / 8);
+        if modulus.len() > max_modulus_len {
+            return Err(FastCryptoError::InputTooLong(max_modulus_len));
+        }
+
+        let mut transcript = Vec::new();
+        transcript.extend_from_slice(eph_pubkey_hash);
+        transcript.extend_from_slice(&self.address_seed_sha256);
+        transcript.extend_from_slice(&max_epoch.to_be_bytes());
+        append_length_prefixed_padded_bytes(
+            &mut transcript,
+            self.ext_iss_ascii.as_bytes(),
+            usize::from(config.max_iss_len),
+        )?;
+        append_length_prefixed_padded_bytes(
+            &mut transcript,
+            // The circuit hashes the header as unpadded base64url.
+            Base64UrlUnpadded::encode_string(self.header_json.as_bytes()).as_bytes(),
+            usize::from(config.max_header_len_b64),
+        )?;
+        append_fixed_width_be(&mut transcript, modulus, max_modulus_len)?;
+        Ok(transcript)
+    }
+}
+
+/// Versioned inputs for the extended zkLogin verifier.
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
+pub enum VersionedZkLoginInputs {
+    /// Inputs for the V2 circuit.
+    V2(ZkLoginInputsV2),
+}
+
 /// The struct for zk login proof.
 #[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
 pub struct ZkLoginProof {
@@ -708,6 +797,57 @@ impl ZkLoginProof {
     }
 }
 
+/// A V2 Groth16 proof in the 128-byte arkworks compressed form.
+/// JSON uses "0x" followed by 256 hex characters. BCS uses the bytes, with no length prefix.
+/// As in V1, decoding does only cheap checks. Verification does the subgroup check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZkLoginProofV2(Proof<Bn254>);
+
+impl ZkLoginProofV2 {
+    /// The length of a compressed BN254 Groth16 proof: G1 (32) + G2 (64) + G1 (32).
+    pub const BYTE_LENGTH: usize = 128;
+
+    /// Decode the arkworks compressed form.
+    /// Reject a point that is not on the curve. Do not do the subgroup check.
+    /// Reject a non-canonical encoding. Each proof must have only one byte form.
+    pub fn from_bytes(bytes: &[u8; Self::BYTE_LENGTH]) -> FastCryptoResult<Self> {
+        // Decompression computes y from x. Thus, each point is on its curve.
+        let proof = Proof::<Bn254>::deserialize_compressed_unchecked(&bytes[..])
+            .map_err(|_| FastCryptoError::InvalidInput)?;
+        let proof = ZkLoginProofV2(proof);
+        if proof.to_bytes() != *bytes {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        Ok(proof)
+    }
+
+    /// Encode the proof in the arkworks compressed form.
+    fn to_bytes(&self) -> [u8; Self::BYTE_LENGTH] {
+        let mut bytes = [0u8; Self::BYTE_LENGTH];
+        self.0
+            .serialize_compressed(&mut bytes[..])
+            .expect("A compressed proof is 128 bytes");
+        bytes
+    }
+}
+
+/// Hex in JSON. Fixed-length bytes in BCS.
+type ProofBytesAs =
+    IfIsHumanReadable<fastcrypto::encoding::Hex, [Same; ZkLoginProofV2::BYTE_LENGTH]>;
+
+impl Serialize for ZkLoginProofV2 {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ProofBytesAs::serialize_as(&self.to_bytes(), serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ZkLoginProofV2 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes: [u8; Self::BYTE_LENGTH] = ProofBytesAs::deserialize_as(deserializer)?;
+        Self::from_bytes(&bytes).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Parse the extended claim json value to its claim value, using the expected claim key.
 fn verify_extended_claim(
     extended_claim: &str,
@@ -730,6 +870,31 @@ fn verify_extended_claim(
         .as_str()
         .ok_or(FastCryptoError::InvalidInput)?;
     Ok(value.to_string())
+}
+
+/// Parse the V2 extended `iss` claim and return the decoded issuer.
+/// The slice must hold exactly one member with the literal key `"iss"` and a string value,
+/// and end in `,` or `}`.
+fn parse_v2_ext_iss(ext_iss: &str) -> Result<String, FastCryptoError> {
+    // `deny_unknown_fields` rejects other members. Serde also rejects a repeated `iss`.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ExtIss {
+        iss: String,
+    }
+    let body = ext_iss
+        .strip_suffix(',')
+        .or_else(|| ext_iss.strip_suffix('}'))
+        .ok_or(FastCryptoError::InvalidInput)?;
+    if !body
+        .trim_start_matches([' ', '\t', '\n', '\r'])
+        .starts_with("\"iss\"")
+    {
+        return Err(FastCryptoError::InvalidInput);
+    }
+    let parsed: ExtIss =
+        serde_json::from_str(&format!("{{{body}}}")).map_err(|_| FastCryptoError::InvalidInput)?;
+    Ok(parsed.iss)
 }
 
 /// Parse the base64 string, add paddings based on offset, and convert to a bytearray.

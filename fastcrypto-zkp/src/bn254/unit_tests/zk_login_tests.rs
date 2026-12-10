@@ -4,31 +4,34 @@
 use std::str::FromStr;
 
 use crate::bn254::utils::{
-    gen_address_seed, gen_address_seed_with_salt_hash, get_nonce, get_proof, get_zk_login_address,
+    gen_address_seed, gen_address_seed_with_salt_hash, get_nonce, get_nonce_v2, get_oidc_url_v2,
+    get_zk_login_address,
 };
 use crate::bn254::zk_login::big_int_array_to_bits;
 use crate::bn254::zk_login::bitarray_to_bytearray;
 use crate::bn254::zk_login::poseidon_zk_login;
 use crate::bn254::zk_login::{
-    base64_to_bitarray, convert_base, decode_base64_url, fetch_jwks, hash_ascii_str_to_field,
-    hash_to_field, parse_jwks, trim, verify_extended_claim, Claim, JWTDetails, JwkId, OIDCProvider,
+    base64_to_bitarray, convert_base, decode_base64_url, hash_ascii_str_to_field, hash_to_field,
+    parse_jwks, parse_v2_ext_iss, trim, verify_extended_claim, Claim, JWTDetails, JwkId,
+    OIDCProvider,
 };
 use crate::bn254::zk_login_api::{
-    verify_zk_login_id, verify_zk_login_iss, Bn254Fr, ZkLoginCircuitMode, ZkLoginEnv,
+    verify_versioned_zk_login, verify_zk_login_id, verify_zk_login_iss, Bn254Fr, ZkLoginEnv,
 };
 use crate::bn254::{
-    zk_login::{ZkLoginInputs, JWK},
+    zk_login::{VersionedZkLoginInputs, ZkLoginInputs, ZkLoginInputsV2, ZkLoginProofV2, JWK},
     zk_login_api::verify_zk_login,
 };
 use crate::zk_login_utils::Bn254FrElement;
-use ark_bn254::Fr;
 use ark_std::rand::rngs::StdRng;
 use ark_std::rand::SeedableRng;
 use fastcrypto::ed25519::Ed25519KeyPair;
-use fastcrypto::encoding::{Encoding, Hex};
+use fastcrypto::encoding::{Base64, Encoding, Hex};
 use fastcrypto::error::FastCryptoError;
-use fastcrypto::jwt_utils::{parse_and_validate_jwt, JWTHeader};
-use fastcrypto::traits::KeyPair;
+use fastcrypto::hash::{HashFunction, Sha256};
+use fastcrypto::jwt_utils::JWTHeader;
+use fastcrypto::rsa::{Base64UrlUnpadded, Encoding as _};
+use fastcrypto::traits::{KeyPair, Signer, VerifyingKey};
 use imbl::hashmap::HashMap as ImHashMap;
 use num_bigint::BigUint;
 
@@ -166,14 +169,7 @@ async fn test_verify_zk_login_google() {
         ),
         content,
     );
-    let res = verify_zk_login(
-        &zk_login_inputs,
-        10,
-        &eph_pubkey,
-        &map,
-        &ZkLoginEnv::Prod,
-        ZkLoginCircuitMode::V1Only,
-    );
+    let res = verify_zk_login(&zk_login_inputs, 10, &eph_pubkey, &map, &ZkLoginEnv::Prod);
     assert!(res.is_ok());
 }
 
@@ -571,46 +567,119 @@ fn test_verify_zk_login_id_and_iss() {
 }
 
 #[test]
-fn test_all_inputs_hash() {
-    let jwt_sha2_hash_0 = Fr::from_str("248987002057371616691124650904415756047").unwrap();
-    let jwt_sha2_hash_1 = Fr::from_str("113498781424543581252500776698433499823").unwrap();
-    let masked_content_hash = Fr::from_str(
-        "14900420995580824499222150327925943524564997104405553289134597516335134742309",
-    )
-    .unwrap();
-    let payload_start_index = Fr::from_str("103").unwrap();
-    let payload_len = Fr::from_str("564").unwrap();
-    let eph_public_key_0 = Fr::from_str("17932473587154777519561053972421347139").unwrap();
-    let eph_public_key_1 = Fr::from_str("134696963602902907403122104327765350261").unwrap();
-    let max_epoch = Fr::from_str("10000").unwrap();
-    let num_sha2_blocks = Fr::from_str("11").unwrap();
-    let key_claim_name_f = Fr::from_str(
-        "18523124550523841778801820019979000409432455608728354507022210389496924497355",
-    )
-    .unwrap();
-    let addr_seed = Fr::from_str(
-        "15604334753912523265015800787270404628529489918817818174033741053550755333691",
-    )
-    .unwrap();
+fn test_v2_public_inputs_hash_matches_circuit_fixture() {
+    // https://github.com/MystenLabs/zklogin-circuits/blob/98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b/test/circuits/sha256-transcripts.circom.test.js#L244-L326
+    let input = ZkLoginInputsV2 {
+        compressed_proof: super::ZkLoginProofV2(Default::default()),
+        ext_iss_ascii: "\"iss\":\"https://issuer.example\",".to_string(),
+        // The fixture hashes "eyJhbGciOiJSUzI1NiIsImtpZCI6ImJlbmNobWFyay1rZXkiLCJ0eXAiOiJKV1QifQ".
+        header_json: r#"{"alg":"RS256","kid":"benchmark-key","typ":"JWT"}"#.to_string(),
+        address_seed_sha256: BigUint::from_str(
+            "46548047783484547733969084694273676712292427372185332440625037714802126242682",
+        )
+        .unwrap()
+        .to_bytes_be()
+        .try_into()
+        .unwrap(),
+    };
+    let mut eph_pubkey = vec![0];
+    eph_pubkey.extend(
+        Hex::decode("123456789abcdef00112233445566778899aabbccddeeff00fedcba987654321").unwrap(),
+    );
+    let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+    let modulus =
+        ((BigUint::from(1u8) << 2047usize) + BigUint::from(0x123456789abcdefu64)).to_bytes_be();
+    let max_epoch = 0x1020304050607080;
+    let transcript = input
+        .encode_public_inputs_transcript(&eph_pubkey_hash, &modulus, max_epoch)
+        .unwrap();
+    assert_eq!(transcript.len(), 1591);
 
-    let hash = poseidon_zk_login(&[
-        jwt_sha2_hash_0,
-        jwt_sha2_hash_1,
-        masked_content_hash,
-        payload_start_index,
-        payload_len,
-        eph_public_key_0,
-        eph_public_key_1,
-        max_epoch,
-        num_sha2_blocks,
-        key_claim_name_f,
-        addr_seed,
-    ])
-    .unwrap();
+    let hash = input
+        .calculate_all_inputs_hash(&eph_pubkey_hash, &modulus, max_epoch)
+        .unwrap();
+
     assert_eq!(
         hash.to_string(),
-        "2487117669597822357956926047501254969190518860900347921480370492048882803688".to_string()
+        "10055516041686918213620150782216842656718491033112874618228320470549855286755"
     );
+}
+
+#[test]
+fn test_parse_v2_ext_iss() {
+    for (ext_iss, iss) in [
+        (r#""iss":"A","#, "A"),
+        (r#""iss":"A"}"#, "A"),
+        (r#""iss":"\u0041","#, "A"),
+        (" \"iss\" :\t\"A\" ,", "A"),
+        (
+            r#""iss":"https:\/\/www.facebook.com","#,
+            "https://www.facebook.com",
+        ),
+    ] {
+        assert_eq!(parse_v2_ext_iss(ext_iss).unwrap(), iss, "{ext_iss}");
+    }
+    // V2 rejects each of these. It accepts only one member, named `iss`.
+    for ext_iss in [
+        r#""iss":"A""#,
+        r#""\u0069ss":"A","#,
+        r#""iss":"A","iss":"B","#,
+        r#""sub":"x","iss":"A","#,
+        r#""iss":"A","sub":"x"}"#,
+        r#""iss":{"iss":"A"},"#,
+        r#""iss":1,"#,
+        r#""iss":"A"},"x":{,"#,
+        r#""aud":"A","#,
+        "",
+    ] {
+        assert!(parse_v2_ext_iss(ext_iss).is_err(), "{ext_iss}");
+    }
+    // V1 still accepts other members.
+    assert_eq!(
+        verify_extended_claim(r#""sub":"x","iss":"A","#, "iss").unwrap(),
+        "A"
+    );
+}
+
+#[test]
+fn test_v2_inputs_use_extended_issuer_wire_format() {
+    let seed_hex = "0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b";
+    let json = r#"{
+        "compressedProof":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e",
+        "extIssAscii":"\"iss\":\"https://issuer.example\",",
+        "headerJson":"{\"alg\":\"RS256\",\"kid\":\"key\"}",
+        "addressSeedSha256":"0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b"
+    }"#;
+    let input: ZkLoginInputsV2 = serde_json::from_str(json).unwrap();
+    let (iss, kid) = input.parse_iss_and_kid().unwrap();
+    assert_eq!(iss, "https://issuer.example");
+    assert_eq!(kid, "key");
+    assert_eq!(Hex::encode_with_format(input.address_seed_sha256), seed_hex);
+
+    // The address seed serializes back to the same 0x-prefixed hex string.
+    let value = serde_json::to_value(&input).unwrap();
+    assert_eq!(value["addressSeedSha256"], seed_hex);
+
+    let bytes = bcs::to_bytes(&input).unwrap();
+    let expected = bcs::to_bytes(&(
+        &input.compressed_proof,
+        &input.ext_iss_ascii,
+        &input.header_json,
+        input.address_seed_sha256,
+    ))
+    .unwrap();
+    assert_eq!(bytes, expected);
+    let decoded: ZkLoginInputsV2 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+
+    let input: ZkLoginInputsV2 = serde_json::from_str(&json.replace("issuer", "issuér")).unwrap();
+    assert!(input.parse_iss_and_kid().is_err());
+
+    // Reject a short seed and the byte-array format.
+    let short = json.replace(seed_hex, &seed_hex[..64]);
+    assert!(serde_json::from_str::<ZkLoginInputsV2>(&short).is_err());
+    let array = json.replace(&format!("\"{seed_hex}\""), "[0,1,2]");
+    assert!(serde_json::from_str::<ZkLoginInputsV2>(&array).is_err());
 }
 
 #[tokio::test]
@@ -641,28 +710,14 @@ async fn test_verify_zk_login() {
             alg: "RS256".to_string(),},
     );
 
-    // v1 proof verifies in v1-only mode and rollout mode.
-    for mode in [ZkLoginCircuitMode::V1Only, ZkLoginCircuitMode::Both] {
-        let res = verify_zk_login(
-            &input,
-            10000,
-            &eph_pubkey_bytes,
-            &all_jwk,
-            &ZkLoginEnv::Test,
-            mode,
-        );
-        assert!(res.is_ok());
-    }
-    // v1 proof fails in v2 only mode.
-    let res_v2_only = verify_zk_login(
+    let res = verify_zk_login(
         &input,
         10000,
         &eph_pubkey_bytes,
         &all_jwk,
         &ZkLoginEnv::Test,
-        ZkLoginCircuitMode::V2Only,
     );
-    assert!(res_v2_only.is_err());
+    assert!(res.is_ok());
 
     let invalid_res = verify_zk_login(
         &invalid_proof_input,
@@ -670,114 +725,8 @@ async fn test_verify_zk_login() {
         &eph_pubkey_bytes,
         &all_jwk,
         &ZkLoginEnv::Test,
-        ZkLoginCircuitMode::V1Only,
     );
     assert!(invalid_res.is_err());
-
-    // --- v2 circuit: generate a fresh proof from the dev v2 prover. ---
-    let max_epoch = 10;
-    let jwt_randomness = "100681567828351849884072155819400689117";
-    let user_salt = "129390038577185583942388216820280642146";
-
-    // Generate an ephemeral key pair
-    let kp = Ed25519KeyPair::generate(&mut StdRng::from_seed([0; 32]));
-    let mut eph_pubkey = vec![0x00];
-    eph_pubkey.extend(kp.public().as_ref());
-    let kp_bigint = BigUint::from_bytes_be(&eph_pubkey).to_string();
-
-    // Get nonce
-    let nonce = get_nonce(&eph_pubkey, max_epoch, jwt_randomness).unwrap();
-
-    // Get JWT from 8192-bit key endpoint
-    let client = reqwest::Client::new();
-    let iss = OIDCProvider::TestIssuerKey8192.get_config().iss;
-    let response = client
-        .post(format!(
-            "https://jwt-tester.mystenlabs.com/8192/jwt?nonce={}&iss={}&sub={}",
-            nonce, iss, "test"
-        ))
-        .header("Content-Type", "application/json")
-        .header("Content-Length", "0")
-        .send()
-        .await
-        .unwrap();
-    let jwt_response: serde_json::Value = response.json().await.unwrap();
-    let parsed_token = jwt_response["jwt"].as_str().unwrap().to_string();
-
-    // Get a proof from the V2 endpoint
-    let reader = get_proof(
-        &parsed_token,
-        max_epoch,
-        jwt_randomness,
-        &kp_bigint,
-        user_salt,
-        "https://prover-dev-v2.mystenlabs.com/v1",
-    )
-    .await
-    .expect("get_proof failed");
-
-    // Get sub and aud
-    let (sub, aud, _) =
-        parse_and_validate_jwt(&parsed_token).expect("parse_and_validate_jwt failed");
-
-    // Get the address seed
-    let address_seed =
-        gen_address_seed(user_salt, "sub", &sub, &aud).expect("gen_address_seed failed");
-
-    let zk_login_inputs =
-        ZkLoginInputs::from_reader(reader, &address_seed).expect("from_reader failed");
-
-    // Fetch the 8192-bit RSA JWK
-    let jwks_vec = fetch_jwks(&OIDCProvider::TestIssuerKey8192, &client, false)
-        .await
-        .unwrap();
-
-    let mut all_jwk = ImHashMap::new();
-    for (jwk_id, jwk) in jwks_vec {
-        all_jwk.insert(jwk_id, jwk);
-    }
-
-    // v2 proof should verify in rollout mode and v2 only mode.
-    for mode in [ZkLoginCircuitMode::Both, ZkLoginCircuitMode::V2Only] {
-        let res_v2 = verify_zk_login(
-            &zk_login_inputs,
-            max_epoch,
-            &eph_pubkey,
-            &all_jwk,
-            &ZkLoginEnv::Test,
-            mode,
-        );
-        assert!(res_v2.is_ok());
-    }
-
-    // v2 proof fails to verify in v1-only mode.
-    let res_v1_only = verify_zk_login(
-        &zk_login_inputs,
-        max_epoch,
-        &eph_pubkey,
-        &all_jwk,
-        &ZkLoginEnv::Test,
-        ZkLoginCircuitMode::V1Only,
-    );
-    assert!(res_v1_only.is_err());
-
-    // The Prod v2 VK is still the v1 placeholder (see `global_pvk_v2`), so a v2 proof must not
-    // verify in the Prod env under any mode. Revisit when the ceremony VK lands.
-    for mode in [
-        ZkLoginCircuitMode::V1Only,
-        ZkLoginCircuitMode::Both,
-        ZkLoginCircuitMode::V2Only,
-    ] {
-        let res_prod = verify_zk_login(
-            &zk_login_inputs,
-            max_epoch,
-            &eph_pubkey,
-            &all_jwk,
-            &ZkLoginEnv::Prod,
-            mode,
-        );
-        assert!(res_prod.is_err());
-    }
 }
 
 #[test]
@@ -809,4 +758,450 @@ fn test_bitarray_to_bytearray() {
     assert!(bitarray_to_bytearray(&[0; 15]).is_err());
     assert!(bitarray_to_bytearray(&[0; 16]).is_ok());
     assert!(bitarray_to_bytearray(&[0; 17]).is_err());
+}
+
+/// A real response of the dev-v2 prover for the zklogin-circuits@98f83f0 circuit.
+/// The JWT came from jwt-tester with its 8192-bit key `sui-key-id-8192`.
+/// Wallet inputs: test/vectors/sampleWalletInputs.json (max epoch 10) with a random salt.
+/// The prover sent the proof as decimal strings and the header as base64url.
+/// This copy has the same proof in the hex form and the decoded header.
+const DEV_V2_PROVER_RESPONSE: &str = r##"{"compressedProof":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e","extIssAscii":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerJson":"{\"kid\":\"sui-key-id-8192\",\"typ\":\"JWT\",\"alg\":\"RS256\"}","addressSeedSha256":"0x6cf4834879b9d06e73191ab9403b84dfdb2a113815b40ae1c5b55d1f7e6208f0"}"##;
+
+#[test]
+fn test_v2_proof_points_wire_formats() {
+    let input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    let proof = &input.compressed_proof;
+
+    // The compressed form is fixed. A change here breaks the V2 wire format.
+    // Each coordinate is little-endian. The top bit is set if y is the larger of y and -y.
+    let expected = concat!(
+        "19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08", // a.x
+        "409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f60108", // b.x.c0
+        "4df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b", // b.x.c1
+        "052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e", // c.x
+    );
+    assert_eq!(Hex::encode(proof.to_bytes()), expected);
+
+    // JSON uses the same bytes as "0x" followed by lowercase hex.
+    let json = serde_json::to_value(&input).unwrap();
+    assert_eq!(json["compressedProof"], format!("0x{expected}"));
+
+    // BCS starts with the 128 compressed bytes, with no length prefix.
+    let bytes = bcs::to_bytes(&input).unwrap();
+    assert_eq!(bytes[..ZkLoginProofV2::BYTE_LENGTH], proof.to_bytes());
+    // BCS holds the decoded header. It holds the address seed as 32 raw bytes, with no prefix.
+    let expected_len = ZkLoginProofV2::BYTE_LENGTH
+        + 1
+        + input.ext_iss_ascii.len()
+        + 1
+        + input.header_json.len()
+        + 32;
+    assert_eq!(bytes.len(), expected_len);
+    let decoded: ZkLoginInputsV2 = bcs::from_bytes(&bytes).unwrap();
+    assert_eq!(&decoded.compressed_proof, proof);
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
+}
+
+#[test]
+fn test_v2_compressed_proof_rejects_bad_encodings() {
+    let input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    let good = input.compressed_proof.to_bytes();
+    assert!(ZkLoginProofV2::from_bytes(&good).is_ok());
+
+    // The x coordinate of `a` is not less than the field modulus.
+    let mut bad = good;
+    bad[..31].fill(0xff);
+    bad[31] = 0x3f;
+    assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
+
+    // The infinity flag with a nonzero x coordinate is not canonical.
+    let mut bad = [0u8; ZkLoginProofV2::BYTE_LENGTH];
+    bad[..32].copy_from_slice(&good[..32]);
+    bad[31] |= 0x40;
+    bad[31] &= !0x80;
+    bad[32..].copy_from_slice(&good[32..]);
+    assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
+
+    // BCS accepts exactly 128 bytes.
+    let bytes = bcs::to_bytes(&input.compressed_proof).unwrap();
+    assert_eq!(bytes, good);
+    assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes).is_ok());
+    assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes[..ZkLoginProofV2::BYTE_LENGTH - 1]).is_err());
+    let mut long = bytes.clone();
+    long.push(0);
+    assert!(bcs::from_bytes::<ZkLoginProofV2>(&long).is_err());
+}
+
+#[test]
+fn test_v2_proof_subgroup_check_runs_at_verification() {
+    use ark_bn254::{Fq, Fq2, G2Affine};
+    use ark_serialize::CanonicalSerialize;
+
+    let mut input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    assert!(input.get_proof().is_ok());
+
+    // Find a point on the G2 curve that is not in the order-r subgroup.
+    let b = (1u64..)
+        .find_map(|c0| {
+            G2Affine::get_point_from_x_unchecked(Fq2::new(Fq::from(c0), Fq::from(0)), false)
+        })
+        .unwrap();
+    assert!(b.is_on_curve() && !b.is_in_correct_subgroup_assuming_on_curve());
+
+    // Decoding accepts the point. The subgroup check rejects it.
+    let mut bytes = input.compressed_proof.to_bytes();
+    b.serialize_compressed(&mut bytes[32..96]).unwrap();
+    input.compressed_proof = ZkLoginProofV2::from_bytes(&bytes).unwrap();
+    assert!(input.get_proof().is_err());
+}
+
+/// Copied from [the shared v2 vectors](https://github.com/MystenLabs/zklogin-circuits/blob/0702bf6dfd459ec301260f3920924d0de1950dd9/test/vectors/v2.json).
+const V2_VECTORS: &str = include_str!("../zklogin_v2_vectors.json");
+
+#[test]
+fn test_v2_nonce_vectors() {
+    let vectors: serde_json::Value = serde_json::from_str(V2_VECTORS).unwrap();
+    let cases = vectors["nonce"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let inputs = &case["inputs"];
+        let eph_pubkey = Hex::decode(inputs["ephemeralPublicKey"].as_str().unwrap()).unwrap();
+        let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+        let max_epoch = inputs["maxEpoch"].as_str().unwrap().parse().unwrap();
+        let randomness = inputs["randomness"]
+            .as_str()
+            .unwrap()
+            .parse::<u128>()
+            .unwrap();
+        assert_eq!(
+            get_nonce_v2(&eph_pubkey_hash, max_epoch, &randomness.to_be_bytes()),
+            case["expected"]["nonce"],
+            "{}",
+            case["name"],
+        );
+        let url = get_oidc_url_v2(
+            OIDCProvider::Google,
+            &eph_pubkey_hash,
+            max_epoch,
+            "test-client",
+            "https://example.com/callback",
+            &randomness.to_be_bytes(),
+        )
+        .unwrap();
+        let url = reqwest::Url::parse(&url).unwrap();
+        let (_, nonce) = url.query_pairs().find(|(key, _)| key == "nonce").unwrap();
+        assert_eq!(nonce, case["expected"]["nonce"].as_str().unwrap());
+    }
+}
+
+#[test]
+fn test_v2_proof_points_vectors() {
+    use crate::zk_login_utils::{Bn254FqElement, CircomG1, CircomG2};
+    use ark_bn254::{Fq2, G1Affine, G1Projective, G2Affine, G2Projective};
+
+    // The decimal inputs are Jacobian coordinates. Do not check the subgroup: two cases have a
+    // G2 point outside the subgroup, and decoding accepts it.
+    let g1 = |value: &serde_json::Value| -> G1Affine {
+        let p: CircomG1 = serde_json::from_value(value.clone()).unwrap();
+        G1Projective::new_unchecked((&p[0]).into(), (&p[1]).into(), (&p[2]).into()).into()
+    };
+    let g2 = |value: &serde_json::Value| -> G2Affine {
+        let p: CircomG2 = serde_json::from_value(value.clone()).unwrap();
+        let fq2 = |c: &Vec<Bn254FqElement>| Fq2::new((&c[0]).into(), (&c[1]).into());
+        G2Projective::new_unchecked(fq2(&p[0]), fq2(&p[1]), fq2(&p[2])).into()
+    };
+
+    let vectors: serde_json::Value = serde_json::from_str(V2_VECTORS).unwrap();
+    let cases = vectors["proofPoints"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let bytes: [u8; ZkLoginProofV2::BYTE_LENGTH] =
+            Hex::decode(case["expected"]["compressedProof"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let proof = ZkLoginProofV2::from_bytes(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+
+        // The decoded points are the decimal inputs.
+        let inputs = &case["inputs"]["proofPoints"];
+        assert_eq!(proof.0.a, g1(&inputs["a"]), "{name}");
+        assert_eq!(proof.0.b, g2(&inputs["b"]), "{name}");
+        assert_eq!(proof.0.c, g1(&inputs["c"]), "{name}");
+
+        // Encoding gives the same bytes.
+        assert_eq!(proof.to_bytes(), bytes, "{name}");
+    }
+}
+
+#[test]
+fn test_v2_login_vectors() {
+    // The vectors have no real proof. Use the dev-v2 proof, because only the fields are tested.
+    let proof: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    let vectors: serde_json::Value = serde_json::from_str(V2_VECTORS).unwrap();
+    let cases = vectors["login"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let (inputs, expected) = (&case["inputs"], &case["expected"]);
+        let json = serde_json::json!({
+            "compressedProof": proof["compressedProof"],
+            "extIssAscii": expected["extIssAscii"],
+            "headerJson": expected["headerJson"],
+            "addressSeedSha256": expected["addressSeedSha256"],
+        });
+        let input: ZkLoginInputsV2 = serde_json::from_value(json).unwrap();
+        let (iss, kid) = input
+            .parse_iss_and_kid()
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(iss, expected["iss"], "{name}");
+        assert_eq!(kid, inputs["jwk"]["kid"], "{name}");
+
+        // The header is the decoded first part of the JWT.
+        let jwt = inputs["jwt"].as_str().unwrap();
+        let header_base64 = Base64UrlUnpadded::encode_string(input.header_json.as_bytes());
+        assert_eq!(header_base64, jwt.split('.').next().unwrap(), "{name}");
+
+        let eph_pubkey = Hex::decode(inputs["ephemeralPublicKey"].as_str().unwrap()).unwrap();
+        let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+        let modulus = Base64UrlUnpadded::decode_vec(inputs["jwk"]["n"].as_str().unwrap()).unwrap();
+        let max_epoch = inputs["maxEpoch"].as_str().unwrap().parse().unwrap();
+        let hash = input
+            .calculate_all_inputs_hash(&eph_pubkey_hash, &modulus, max_epoch)
+            .unwrap();
+        assert_eq!(hash.to_string(), expected["publicInputsHash"], "{name}");
+    }
+}
+
+#[test]
+fn test_v2_header_checks() {
+    let parse = |header: &str| {
+        let mut json: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+        json["headerJson"] = header.into();
+        let input: ZkLoginInputsV2 = serde_json::from_value(json).unwrap();
+        input.parse_iss_and_kid()
+    };
+
+    // The circuit limit is 317 base64url characters, so the decoded header can have 237 bytes.
+    let padded = |len: usize| {
+        let header = r#"{"alg":"RS256","kid":"k","x":""}"#;
+        header.replace(
+            r#""x":"""#,
+            &format!(r#""x":"{}""#, "a".repeat(len - header.len())),
+        )
+    };
+    assert_eq!(
+        Base64UrlUnpadded::encode_string(padded(237).as_bytes()).len(),
+        316
+    );
+    assert!(parse(&padded(237)).is_ok());
+    assert_eq!(
+        Base64UrlUnpadded::encode_string(padded(238).as_bytes()).len(),
+        318
+    );
+    assert!(parse(&padded(238)).is_err());
+
+    // The header must be JSON with alg RS256.
+    assert!(parse("not json").is_err());
+    assert!(parse(r#"{"alg":"ES256","kid":"k"}"#).is_err());
+}
+
+#[test]
+fn test_v2_issuer_and_modulus_size_limits() {
+    let mut input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    let expected = input.parse_iss_and_kid().unwrap();
+    let padding = " ".repeat(174 - input.ext_iss_ascii.len());
+    input.ext_iss_ascii.insert_str(0, &padding);
+    assert_eq!(input.parse_iss_and_kid().unwrap(), expected);
+
+    let modulus = Base64UrlUnpadded::decode_vec(JWT_TESTER_8192_N).unwrap();
+    assert_eq!(modulus.len(), 1024);
+    let eph_pubkey_hash = [0; 32];
+    assert!(input
+        .calculate_all_inputs_hash(&eph_pubkey_hash, &modulus, 10)
+        .is_ok());
+
+    let mut oversized_modulus = vec![1];
+    oversized_modulus.extend_from_slice(&modulus);
+    assert_eq!(
+        input.calculate_all_inputs_hash(&eph_pubkey_hash, &oversized_modulus, 10),
+        Err(FastCryptoError::InputTooLong(1024))
+    );
+
+    input.ext_iss_ascii.insert(0, ' ');
+    assert_eq!(
+        input.parse_iss_and_kid(),
+        Err(FastCryptoError::InvalidInput)
+    );
+}
+
+#[test]
+fn test_verify_dev_v2_prover_response_with_2048_bit_key() {
+    // Captured from prover-dev /v2 with a JWT from the 2048-bit test issuer.
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("zklogin_v2_proof_2048.json")).unwrap();
+    let iss = fixture["issuer"].as_str().unwrap();
+    let kid = fixture["jwk"]["kid"].as_str().unwrap();
+    let jwk: JWK = serde_json::from_value(fixture["jwk"].clone()).unwrap();
+    assert_eq!(
+        BigUint::from_bytes_be(&jwk.decode_modulus().unwrap()).bits(),
+        2048
+    );
+    let all_jwk = [(JwkId::new(iss.to_string(), kid.to_string()), jwk)]
+        .into_iter()
+        .collect();
+
+    let inputs =
+        VersionedZkLoginInputs::V2(serde_json::from_value(fixture["response"].clone()).unwrap());
+    let VersionedZkLoginInputs::V2(inputs_v2) = &inputs;
+    assert_eq!(
+        inputs_v2.parse_iss_and_kid().unwrap(),
+        (iss.to_string(), kid.to_string())
+    );
+
+    let eph_pubkey = Base64::decode(fixture["ephemeralPublicKey"].as_str().unwrap()).unwrap();
+    let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+    verify_versioned_zk_login(
+        &inputs,
+        fixture["maxEpoch"].as_u64().unwrap(),
+        &eph_pubkey_hash,
+        &all_jwk,
+        &ZkLoginEnv::Test,
+    )
+    .unwrap();
+}
+
+/// Modulus of the jwt-tester key `sui-key-id-8192`.
+const JWT_TESTER_8192_N: &str = "lViYJOuLB6EZenCimgyWrwOH_QBEkCZxSIEfcQgP5MrZkRlohbrTAN1YpXGRaqugp9A4mRzCmi9ddXscpRBSsLefdPJJLG8lQZ2qrw6X2-6HD5kDFd6-K7JZS-_GOEfr5xGEDm8_MS_SorbmneKspL0n4MPYWH8qke4OBFCwL6WzGBU9rqDuvhYmafmkvVvOtHIqekBxNrCud7Spv43BHdiBM0V-jUquuNM3oK97i_GVLjGfwrGRpR3tK4nva_ryiHh9Ajs68If7-ZhIoLJ05lRsHJJpqsloiEqlCZwhge9zEMnNkoaIzdQr-xLy0GPnr5W0gikjlSGYiInfx9ITADwK3W33xdOB7npM7lqJY73Njbuw8hBQicU8t0M0gvvWfmh1KDeA5IqffZgue-ka9Jj1nrYmZtd0JimQpPDUiGbLv69gQJZcLVQWf9z6mVC4gNm8VU2OafssnolrvNndC3wIm8AgqzVzn_DIOcMQdhIe8jTF3hu1_6R4Id3KoA5Hb3uI2H86-8RjhSG2wKb3zi44yKSmxEDhzl7i450PQX64JK4ftv5jb9vSw5unpikmVvGlGsuvrqWFuWKBcrcXLgyar8pGvRO8fR9ifDHSj-D2fBiLnhK0-iqsJeU8XnfJhUvKxSjXejwsoQeLqlgq9-PgCDP3dE61fkqGpJ1UZjZ44Q9Vh4YLCPAO6oX8btXSkwreuP5m0UtWgFsc-ynWbt6NYS7JlsMtJNWybM4_auqRdil_cPMwFsUgjocztGLeG304YH-GehmyBJyGKuDIiXL9RfLoZ35jKawrWJb4UqckKWV5kOKeXsXdKtMw96ABFumcnhrzxAsqwshS5a2lT8P7Cdd9g3T1JXI7JM1AnJU9_gPXmJoc3yEFNf-JxEf00URoy2xUusyyxYdTswLJp3NQP4VjrAGwnsp7gHKC-V-mJ21FpQCHsV0JQ-1x-E3du9hkpsjTtGkffetEsV8k9enbkudox7WIlsnPcA8y7aY4lnaBqLLSzaj2GOf4KTN4cRpcPzOmSvgcVVYYQXDjRw45X86P1WJG8UDl6Wkl044tAdQRuIxW8QVzBFWWxeXcoagOBKn1_DV0RKUX9Ud4LLauy81rUNfoAcnolz9nippTBEZA_4OOBvXhdngCYaoZyjAkmYdPhKIkghGhKoVVKiEJ1Ua6nUr3zB9WFlTO9lODeV9h0tgKGtKGu3UBeaRCQSMv9gZK-eGIpcqjsqK_rEf4htdDZUBzfOJ0VtCiFYUUBPiuJNuIf9xQGVDE7qZufK1irvGug8jvWSWzB4pGLP75PnPH7B9axnXrxssaIR90Y3Vr9ih_ptzcfNrwD_wiGHUTy698FHu2fXp51HbSEQ";
+
+#[test]
+fn test_verify_dev_v2_prover_response() {
+    let iss = "https://jwt-tester.mystenlabs.com";
+    let eph_pubkey = Base64::decode("ALnG7hYw7z5xEUSmSNsGu7IoT3J0z77lP/zuUDzBpJIA").unwrap();
+    let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+    let max_epoch = 10;
+    let jwk_id = JwkId::new(iss.to_string(), "sui-key-id-8192".to_string());
+    let mut all_jwk = ImHashMap::new();
+    all_jwk.insert(
+        jwk_id.clone(),
+        JWK {
+            kty: "RSA".to_string(),
+            e: "AQAB".to_string(),
+            n: JWT_TESTER_8192_N.to_string(),
+            alg: "RS256".to_string(),
+        },
+    );
+    let parse = |json: &str| VersionedZkLoginInputs::V2(serde_json::from_str(json).unwrap());
+    let verify = |inputs: &VersionedZkLoginInputs, max_epoch: u64, env: &ZkLoginEnv| {
+        verify_versioned_zk_login(inputs, max_epoch, &eph_pubkey_hash, &all_jwk, env)
+    };
+
+    let inputs = parse(DEV_V2_PROVER_RESPONSE);
+    let VersionedZkLoginInputs::V2(original) = &inputs;
+    let issuer_and_kid = original.parse_iss_and_kid().unwrap();
+    assert_eq!(issuer_and_kid.0, iss);
+    assert!(verify(&inputs, max_epoch, &ZkLoginEnv::Test).is_ok());
+
+    // The proof still verifies after a BCS round trip.
+    let round_trip: VersionedZkLoginInputs =
+        bcs::from_bytes(&bcs::to_bytes(&inputs).unwrap()).unwrap();
+    assert!(verify(&round_trip, max_epoch, &ZkLoginEnv::Test).is_ok());
+
+    // No production V2 key exists yet.
+    assert!(verify(&inputs, max_epoch, &ZkLoginEnv::Prod).is_err());
+
+    // A different max epoch changes the public input.
+    assert!(verify(&inputs, max_epoch + 1, &ZkLoginEnv::Test).is_err());
+
+    // A different address seed changes the public input.
+    let mut tampered: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+    tampered["addressSeedSha256"] = format!("0x{}", "00".repeat(32)).into();
+    let tampered = parse(&tampered.to_string());
+    assert!(verify(&tampered, max_epoch, &ZkLoginEnv::Test).is_err());
+
+    // Whitespace changes preserve the issuer and kid but change the bytes bound by the proof.
+    for field in ["headerJson", "extIssAscii"] {
+        let mut json: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
+        json[field] = format!(" {}", json[field].as_str().unwrap()).into();
+        let tampered = parse(&json.to_string());
+        let VersionedZkLoginInputs::V2(candidate) = &tampered;
+        assert_eq!(candidate.parse_iss_and_kid().unwrap(), issuer_and_kid);
+        assert_eq!(
+            verify(&tampered, max_epoch, &ZkLoginEnv::Test),
+            Err(FastCryptoError::GeneralError(
+                "Groth16 proof verify failed".to_string()
+            )),
+            "{field}"
+        );
+    }
+
+    // A different ephemeral public key scheme flag changes the public input.
+    let mut other_eph_pubkey = eph_pubkey;
+    other_eph_pubkey[0] ^= 1;
+    let other_eph_pubkey_hash = Sha256::digest(&other_eph_pubkey).digest;
+    assert!(verify_versioned_zk_login(
+        &inputs,
+        max_epoch,
+        &other_eph_pubkey_hash,
+        &all_jwk,
+        &ZkLoginEnv::Test
+    )
+    .is_err());
+
+    // A valid ephemeral signature cannot be paired with a proof for a different key.
+    let signing_key = Ed25519KeyPair::generate(&mut StdRng::from_seed([1; 32]));
+    let message = b"zkLogin test transaction";
+    let signature = signing_key.sign(message);
+    signing_key.public().verify(message, &signature).unwrap();
+    let mut signer_pubkey = vec![0x00];
+    signer_pubkey.extend_from_slice(signing_key.public().as_ref());
+    let signer_pubkey_hash = Sha256::digest(&signer_pubkey).digest;
+    assert_eq!(
+        verify_versioned_zk_login(
+            &inputs,
+            max_epoch,
+            &signer_pubkey_hash,
+            &all_jwk,
+            &ZkLoginEnv::Test,
+        ),
+        Err(FastCryptoError::GeneralError(
+            "Groth16 proof verify failed".to_string()
+        ))
+    );
+
+    // A caller-supplied key with a different exponent must fail even if its modulus matches.
+    let mut wrong_exponent_jwks = all_jwk.clone();
+    wrong_exponent_jwks.get_mut(&jwk_id).unwrap().e = "Aw".to_string();
+    assert_eq!(
+        verify_versioned_zk_login(
+            &inputs,
+            max_epoch,
+            &eph_pubkey_hash,
+            &wrong_exponent_jwks,
+            &ZkLoginEnv::Test,
+        ),
+        Err(FastCryptoError::InvalidInput)
+    );
+
+    // A different modulus under the same JWK id changes the public input.
+    let other_jwk: ImHashMap<JwkId, JWK> = all_jwk
+        .iter()
+        .map(|(id, jwk)| {
+            let mut n = jwk.n.clone().into_bytes();
+            n[100] = if n[100] == b'A' { b'B' } else { b'A' };
+            let jwk = JWK {
+                n: String::from_utf8(n).unwrap(),
+                ..jwk.clone()
+            };
+            (id.clone(), jwk)
+        })
+        .collect();
+    assert!(verify_versioned_zk_login(
+        &inputs,
+        max_epoch,
+        &eph_pubkey_hash,
+        &other_jwk,
+        &ZkLoginEnv::Test
+    )
+    .is_err());
 }

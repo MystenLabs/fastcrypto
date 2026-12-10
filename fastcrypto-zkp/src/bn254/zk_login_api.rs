@@ -4,9 +4,8 @@
 use std::str::FromStr;
 
 use ark_snark::SNARK;
-use fastcrypto::rsa::{Base64UrlUnpadded, Encoding};
 
-use super::zk_login::{JwkId, ZkLoginInputs, JWK};
+use super::zk_login::{JwkId, VersionedZkLoginInputs, ZkLoginInputs, JWK};
 use crate::bn254::utils::{gen_address_seed_with_salt_hash, get_zk_login_address};
 use crate::zk_login_utils::{
     g1_affine_from_str_projective, g2_affine_from_str_projective, Bn254FqElement, Bn254FrElement,
@@ -35,9 +34,6 @@ static GLOBAL_VERIFYING_KEY: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(globa
 
 /// Corresponding to proofs generated from prover-dev. Used in devnet or other envs.
 static INSECURE_VERIFYING_KEY: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(insecure_pvk);
-
-/// V2 verifying key for production (mainnet/testnet).
-static GLOBAL_VERIFYING_KEY_V2: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(global_pvk_v2);
 
 /// V2 verifying key for test environments.
 static INSECURE_VERIFYING_KEY_V2: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(insecure_pvk_v2);
@@ -320,14 +316,8 @@ fn global_pvk() -> PreparedVerifyingKey<Bn254> {
     PreparedVerifyingKey::from(vk)
 }
 
-/// TODO: Replace with the actual V2 production verifying key from ceremony.
-/// Currently uses the V1 production key as a placeholder so that V2 verification
-/// fails gracefully and falls back to V1 in verify_zk_login.
-fn global_pvk_v2() -> PreparedVerifyingKey<Bn254> {
-    global_pvk()
-}
-
-/// Load a fixed verifying key for V2 (insecure/test). Based on zklogin-circuits artifacts/dev/zkLogin.vkey at commit c25fb24 (the v2 circuit that prover-dev-v2 runs).
+/// Load the insecure/test V2 verifying key from:
+/// https://github.com/MystenLabs/zklogin-circuits/blob/0702bf6dfd459ec301260f3920924d0de1950dd9/artifacts/dev/zkLogin.vkey
 fn insecure_pvk_v2() -> PreparedVerifyingKey<Bn254> {
     // Convert the Circom G1/G2/GT to arkworks G1/G2/GT
     let vk_alpha_1 = g1_affine_from_str_projective(&vec![
@@ -429,22 +419,22 @@ fn insecure_pvk_v2() -> PreparedVerifyingKey<Bn254> {
     for e in [
         vec![
             Bn254FqElement::from_str(
-                "17627844127658238866429422564138526348864921960902449121076380130485969924959",
+                "2604693091120928089668503265725660484768315233480997420978812569800456259891",
             )
             .unwrap(),
             Bn254FqElement::from_str(
-                "9994529086990908712739377633201714414828422800840636139475848652338901635349",
+                "9707335097702507627712728353144376540022320592318742115867331717105682097097",
             )
             .unwrap(),
             Bn254FqElement::from_str("1").unwrap(),
         ],
         vec![
             Bn254FqElement::from_str(
-                "2616972866320746088955487238328659861985765728748822076130866188759427696531",
+                "10433718164938587218651880592661304784487303592249595403831730771819462482824",
             )
             .unwrap(),
             Bn254FqElement::from_str(
-                "2518441996734993066674254673943771360163799177006757333557736196289195906184",
+                "1715834194816720509279142787523453997023236975354296235952451750418070735468",
             )
             .unwrap(),
             Bn254FqElement::from_str("1").unwrap(),
@@ -466,90 +456,75 @@ fn insecure_pvk_v2() -> PreparedVerifyingKey<Bn254> {
     PreparedVerifyingKey::from(vk)
 }
 
-/// Circuit verify mode.
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub enum ZkLoginCircuitMode {
-    /// Accept proofs against the v1 vk only; v2 proofs are rejected. Currently supported.
-    V1Only,
-    /// Try the v2 circuit first, then fall back to v1. Migration phase.
-    Both,
-    /// Accept proofs against the v2 vk only; v1 proofs are rejected.
-    V2Only,
-}
-
-/// Verify a zkLogin proof against the circuit versions allowed by `mode`.
+/// Verify a zkLogin V1 proof.
 pub fn verify_zk_login(
     input: &ZkLoginInputs,
     max_epoch: u64,
     eph_pubkey_bytes: &[u8],
     all_jwk: &ImHashMap<JwkId, JWK>,
     env: &ZkLoginEnv,
-    mode: ZkLoginCircuitMode,
 ) -> Result<(), FastCryptoError> {
-    // Load the expected JWK based on (iss, kid).
-    let (iss, kid) = (input.get_iss().to_string(), input.get_kid().to_string());
-    let jwk = all_jwk
-        .get(&JwkId::new(iss.clone(), kid.clone()))
-        .ok_or_else(|| {
-            FastCryptoError::GeneralError(format!("JWK not found ({} - {})", iss, kid))
-        })?;
-
-    // Decode modulus to bytes.
-    let modulus = Base64UrlUnpadded::decode_vec(&jwk.n).map_err(|_| {
-        FastCryptoError::GeneralError("Invalid Base64 encoded jwk modulus".to_string())
-    })?;
-
-    let proof = input.get_proof().as_arkworks()?;
-
-    let verify = |version| {
-        verify_with_version(
-            input,
-            max_epoch,
-            eph_pubkey_bytes,
-            &modulus,
-            env,
-            &proof,
-            version,
-        )
-    };
-    match mode {
-        ZkLoginCircuitMode::V1Only => verify(CircuitVersion::V1),
-        ZkLoginCircuitMode::V2Only => verify(CircuitVersion::V2),
-        ZkLoginCircuitMode::Both => verify(CircuitVersion::V2).or_else(|e| {
-            tracing::debug!(
-                "[zkLogin] V2 verify failed (env={:?}, iss={}): {:?}, falling back to V1",
-                env,
-                iss,
-                e
-            );
-            verify(CircuitVersion::V1)
-        }),
-    }
-}
-
-/// Verify a zkLogin proof against a single circuit version's input hash and verifying key.
-fn verify_with_version(
-    input: &ZkLoginInputs,
-    max_epoch: u64,
-    eph_pubkey_bytes: &[u8],
-    modulus: &[u8],
-    env: &ZkLoginEnv,
-    proof: &Proof<Bn254>,
-    version: CircuitVersion,
-) -> Result<(), FastCryptoError> {
+    let jwk = find_jwk(all_jwk, input.get_iss(), input.get_kid())?;
+    let proof = input.get_proof()?;
+    let modulus = jwk.decode_modulus()?;
     let all_inputs_hash =
-        input.calculate_all_inputs_hash(eph_pubkey_bytes, modulus, max_epoch, version)?;
-    match verify_zk_login_proof_with_fixed_vk(
-        env,
-        proof,
-        &[all_inputs_hash],
-        version == CircuitVersion::V2,
-    ) {
+        input.calculate_all_inputs_hash_v1(eph_pubkey_bytes, &modulus, max_epoch)?;
+    match verify_zk_login_proof_with_fixed_vk(env, &proof, &[all_inputs_hash], CircuitVersion::V1) {
         Ok(true) => Ok(()),
         Ok(false) | Err(_) => Err(FastCryptoError::GeneralError(
             "Groth16 proof verify failed".to_string(),
         )),
     }
+}
+
+/// Verify a versioned zkLogin proof.
+///
+/// Supply trusted issuer keys in `all_jwk`. Verify the ephemeral signature and compute
+/// `eph_pubkey_hash` as SHA-256 over the scheme flag followed by the same public key bytes.
+/// Check `max_epoch` against the current epoch. Derive the zkLogin address from the parsed
+/// issuer and the 32-byte address seed, then compare it with the expected signer address.
+pub fn verify_versioned_zk_login(
+    inputs: &VersionedZkLoginInputs,
+    max_epoch: u64,
+    eph_pubkey_hash: &[u8; 32],
+    all_jwk: &ImHashMap<JwkId, JWK>,
+    env: &ZkLoginEnv,
+) -> Result<(), FastCryptoError> {
+    match inputs {
+        VersionedZkLoginInputs::V2(inputs_v2) => {
+            let (iss, kid) = inputs_v2.parse_iss_and_kid()?;
+            let jwk = find_jwk(all_jwk, &iss, &kid)?;
+            jwk.validate()?;
+
+            let proof = inputs_v2.get_proof()?;
+            let modulus = jwk.decode_modulus()?;
+            let all_inputs_hash =
+                inputs_v2.calculate_all_inputs_hash(eph_pubkey_hash, &modulus, max_epoch)?;
+
+            match verify_zk_login_proof_with_fixed_vk(
+                env,
+                proof,
+                &[all_inputs_hash],
+                CircuitVersion::V2,
+            ) {
+                Ok(true) => Ok(()),
+                Ok(false) | Err(_) => Err(FastCryptoError::GeneralError(
+                    "Groth16 proof verify failed".to_string(),
+                )),
+            }
+        }
+    }
+}
+
+/// Look up a trusted issuer key by issuer and JWT key ID.
+fn find_jwk<'a>(
+    all_jwk: &'a ImHashMap<JwkId, JWK>,
+    iss: &str,
+    kid: &str,
+) -> Result<&'a JWK, FastCryptoError> {
+    all_jwk
+        .get(&JwkId::new(iss.to_string(), kid.to_string()))
+        .ok_or_else(|| FastCryptoError::GeneralError(format!("JWK not found ({} - {})", iss, kid)))
 }
 
 /// Circuit version, which determines the layout of the `all_inputs_hash` public input.
@@ -558,13 +533,19 @@ pub enum CircuitVersion {
     /// V1 circuit: the iss claim is folded in as its *base64* value and `index_mod_4` is folded
     /// into the hash. There is no `rsa_num_bits` field.
     V1,
-    /// V2 circuit: the iss claim is folded in as its *decoded* extended claim, `index_mod_4` is
-    /// dropped, and the actual RSA modulus bit length (`rsa_num_bits`) is folded in instead.
+    /// V2 circuit: SHA-256 hashes a fixed-width transcript containing the hash of the flagged
+    /// ephemeral public key, address seed, max epoch, decoded extended issuer claim,
+    /// base64-encoded header, and padded modulus.
+    /// The low 253 digest bits form the public input. `rsa_num_bits` is not a public input because
+    /// the circuit validates the modulus size internally.
     V2,
 }
 
 const V1_MAX_EXT_ISS_LEN: u16 = 165;
-const V2_MAX_EXT_ISS_LEN: u16 = 186;
+// V2 values must match circuits/zkLogin.circom in zklogin-circuits.
+// Source: MystenLabs/zklogin-circuits@98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b.
+const V2_MAX_EXT_ISS_LEN: u16 = 174;
+const V2_MAX_HEADER_LEN: u16 = 317;
 
 impl CircuitVersion {
     /// Circuit-specific parameters (max field lengths) for this version.
@@ -576,7 +557,7 @@ impl CircuitVersion {
                 max_rsa_bits: 2048,
             },
             CircuitVersion::V2 => CircuitConfig {
-                max_header_len_b64: 279,
+                max_header_len_b64: V2_MAX_HEADER_LEN,
                 max_iss_len: V2_MAX_EXT_ISS_LEN,
                 max_rsa_bits: 8192,
             },
@@ -602,18 +583,14 @@ pub fn verify_zk_login_proof_with_fixed_vk(
     usage: &ZkLoginEnv,
     proof: &Proof<Bn254>,
     public_inputs: &[Bn254Fr],
-    v2: bool,
+    version: CircuitVersion,
 ) -> Result<bool, FastCryptoError> {
-    let vk = if v2 {
-        match usage {
-            ZkLoginEnv::Prod => &GLOBAL_VERIFYING_KEY_V2,
-            ZkLoginEnv::Test => &INSECURE_VERIFYING_KEY_V2,
-        }
-    } else {
-        match usage {
-            ZkLoginEnv::Prod => &GLOBAL_VERIFYING_KEY,
-            ZkLoginEnv::Test => &INSECURE_VERIFYING_KEY,
-        }
+    let vk = match (usage, version) {
+        (ZkLoginEnv::Prod, CircuitVersion::V1) => &GLOBAL_VERIFYING_KEY,
+        (ZkLoginEnv::Test, CircuitVersion::V1) => &INSECURE_VERIFYING_KEY,
+        // TODO: Add GLOBAL_VERIFYING_KEY_V2.
+        (ZkLoginEnv::Prod, CircuitVersion::V2) => return Ok(false),
+        (ZkLoginEnv::Test, CircuitVersion::V2) => &INSECURE_VERIFYING_KEY_V2,
     };
 
     Groth16::<Bn254>::verify_with_processed_vk(vk, public_inputs, proof)
