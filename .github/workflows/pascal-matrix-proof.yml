@@ -1,0 +1,47 @@
+# THIS FILE IS AI-ONLY
+name: Pascal Matrix Lean Proof
+
+# Checks the Lean proofs in `fastcrypto-threshold/verification/pascal_matrix` against the current
+# Rust code, with `lean-proof.yml`.
+
+on:
+  pull_request:
+    paths:
+      - fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs
+      - fastcrypto-threshold/verification/**
+      - fastcrypto-threshold/Cargo.toml
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/pascal-matrix-proof.yml
+      - .github/workflows/lean-proof.yml
+  push:
+    branches: [main]
+    paths:
+      - fastcrypto-threshold/src/threshold_schnorr/pascal_matrix.rs
+      - fastcrypto-threshold/verification/**
+      - fastcrypto-threshold/Cargo.toml
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/pascal-matrix-proof.yml
+      - .github/workflows/lean-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    uses: ./.github/workflows/lean-proof.yml
+    with:
+      proof_dir: fastcrypto-threshold/verification
+      module: pascal_matrix
+      theorems: >-
+        PascalMatrixProofs.matrix_multiplier_correct
+        PascalMatrixProofs.matrix_new_panics
+        PascalMatrixProofs.pascal_matrix_superinvertible
+      axioms: >-
+        alloc.vec.Vec.pop
