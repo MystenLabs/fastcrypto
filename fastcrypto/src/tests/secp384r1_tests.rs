@@ -6,6 +6,7 @@ use hex_literal::hex;
 use itertools::iproduct;
 use once_cell::sync::Lazy;
 use p384::ecdsa::{Signature, SigningKey};
+use p384::elliptic_curve::bigint::modular::runtime_mod::{DynResidue, DynResidueParams};
 use p384::elliptic_curve::bigint::ArrayEncoding;
 use p384::elliptic_curve::ops::Reduce;
 use p384::elliptic_curve::sec1::ToEncodedPoint;
@@ -63,6 +64,12 @@ const GROUP_ORDER: [u8; SCALAR_LENGTH] = hex!("fffffffffffffffffffffffffffffffff
 
 /// floor(n / 2), big-endian. A signature has a low s if s <= floor(n / 2).
 const HALF_GROUP_ORDER: [u8; SCALAR_LENGTH] = hex!("7fffffffffffffffffffffffffffffffffffffffffffffffe3b1a6c0fa1b96efac0d06d9245853bd76760cb5666294b9");
+
+/// The field modulus p = 2^384 - 2^128 - 2^96 + 2^32 - 1, big-endian.
+const FIELD_MODULUS: [u8; SCALAR_LENGTH] = hex!("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff");
+
+/// The coefficient b of the curve y^2 = x^3 - 3x + b, big-endian.
+const CURVE_B: [u8; SCALAR_LENGTH] = hex!("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef");
 
 /// The compressed encoding of the generator, which is the public key of the private key 1. Its y is
 /// odd.
@@ -205,17 +212,41 @@ fn negate_s(signature: &[u8]) -> Vec<u8> {
     [&signature[..SCALAR_LENGTH], &negated.to_be_byte_array()].concat()
 }
 
-/// Whether bytes are a compressed public key: 49 bytes with the tag 0x02 or 0x03 that p384 decodes.
-fn is_valid_public_key(bytes: &[u8]) -> bool {
-    bytes.len() == PK_LENGTH
-        && matches!(bytes[0], 0x02 | 0x03)
-        && p384::PublicKey::from_sec1_bytes(bytes).is_ok()
+/// The specification of the accepted public key encoding, written from SEC1, sec. 2.3.4, with
+/// crypto-bigint instead of p384's field arithmetic, which fastcrypto uses: 49 bytes, a tag 0x02 or
+/// 0x03 and an x-coordinate smaller than p for which x^3 - 3x + b is a square modulo p. Returns the
+/// uncompressed encoding 0x04 || x || y of the point, where y has the parity of the tag (0x02 for
+/// even). The identity has no 49-byte encoding.
+fn decompress(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() != PK_LENGTH
+        || !matches!(bytes[0], 0x02 | 0x03)
+        || bytes[1..] >= FIELD_MODULUS[..]
+    {
+        return None;
+    }
+    let p = U384::from_be_slice(&FIELD_MODULUS);
+    let params = DynResidueParams::new(&p);
+    let residue = |value: &U384| DynResidue::new(value, params);
+    let x = residue(&U384::from_be_slice(&bytes[1..]));
+    let y_squared =
+        x.square() * x - residue(&U384::from_u8(3)) * x + residue(&U384::from_be_slice(&CURVE_B));
+    // p = 3 mod 4, so if y^2 is a square, y^2^((p + 1) / 4) is a square root of it.
+    let y = y_squared.pow(&p.wrapping_add(&U384::ONE).shr_vartime(2));
+    if y.square() != y_squared {
+        return None;
+    }
+    // y is not zero, since the group has a prime order and so no point of order 2.
+    let y = y.retrieve();
+    let y = match y.bit_vartime(0) == (bytes[0] == 0x03) {
+        true => y,
+        false => p.wrapping_sub(&y),
+    };
+    Some([&[0x04], &bytes[1..], &y.to_be_byte_array()].concat())
 }
 
-/// The uncompressed encoding 0x04 || x || y of a compressed public key.
+/// The uncompressed encoding 0x04 || x || y of a valid compressed public key, by [decompress].
 fn uncompressed(compressed: &[u8]) -> Vec<u8> {
-    let pk = p384::PublicKey::from_sec1_bytes(compressed).unwrap();
-    pk.to_encoded_point(false).as_bytes().to_vec()
+    decompress(compressed).unwrap()
 }
 
 /// The compressed encoding of an uncompressed public key.
@@ -1060,13 +1091,20 @@ proptest! {
 
     #[test]
     fn test_decode_adversarial_public_keys(bytes in arb_public_key_bytes()) {
-        // from_bytes accepts exactly the compressed encodings of points.
+        // from_bytes accepts exactly the encodings of the specification.
         let decoded = Secp384r1PublicKey::from_bytes(&bytes);
-        prop_assert_eq!(decoded.is_ok(), is_valid_public_key(&bytes));
-        let Ok(pk) = decoded else {
+        let point = decompress(&bytes);
+        prop_assert_eq!(decoded.is_ok(), point.is_some());
+        let (Ok(pk), Some(point)) = (decoded, point) else {
             return Ok(());
         };
         prop_assert_eq!(pk.as_bytes(), &bytes[..]);
+
+        // Verification uses the point of the specification, with the y that the tag gives.
+        let decoded_point = p384::PublicKey::from_sec1_bytes(pk.as_bytes())
+            .unwrap()
+            .to_encoded_point(false);
+        prop_assert_eq!(decoded_point.as_bytes(), &point[..]);
     }
 
     #[test]
@@ -1108,7 +1146,7 @@ fn test_proptest_strategies_are_not_vacuous() {
     let signature_inputs = samples(arb_signature_input(), SAMPLES, &mut runner);
     let private_keys = samples(arb_private_key_bytes(), SAMPLES, &mut runner);
     let counts = [
-        count(&public_keys, |bytes| is_valid_public_key(bytes)),
+        count(&public_keys, |bytes| decompress(bytes).is_some()),
         count(&signature_inputs, |(_, _, bytes)| is_valid_signature(bytes)),
         count(&signature_inputs, |(i, j, bytes)| {
             let pk = uncompressed(HONEST_KEYS[*i].public().as_bytes());
