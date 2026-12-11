@@ -27,6 +27,7 @@ This crate is not part of the main workspace because cargo-fuzz needs a nightly 
 | `ristretto255_group_ops` | Sequences of ristretto255 scalar and point operations, hashing and multi-scalar multiplications with and without precomputed tables, on values decoded from arbitrary and changed bytes, compared with a reference written from RFC 9496 |
 | `ecvrf_verify` | ECVRF verification the way Sui's `ecvrf_verify` Move native does it, and proving, on valid, arbitrary and changed proofs, keys and hashes, compared with a reference written from RFC 9381 |
 | `mldsa65_verify` | Decoding of ML-DSA-65 public keys and signatures through `from_bytes`, base64, BCS, JSON and the `*AsBytes` types, and verification of arbitrary and changed public keys, messages and signatures |
+| `fndsa512_verify` | Decoding of FN-DSA-512 public keys and signatures through `from_bytes`, base64, BCS, JSON and the `*AsBytes` types, compared with an independent check of the public key encoding, and verification of arbitrary and changed public keys, messages and signatures |
 
 Run a target with:
 
