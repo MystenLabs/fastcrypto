@@ -2,8 +2,10 @@
 
 Post-quantum signature schemes behind fastcrypto's traits: ML-DSA (FIPS 204) at the
 ML-DSA-44 and ML-DSA-65 parameter sets, where ML-DSA-65 is the scheme Sui is integrating
-for quantum-safe accounts, and the SLH-DSA (FIPS 205) building blocks for hash-based
-signatures. ML-DSA-44 is behind the `mldsa44` feature, which is off by default.
+for quantum-safe accounts, a custom scheme based on FN-DSA-512 (the unpublished FIPS 206),
+and the SLH-DSA (FIPS 205) building blocks for hash-based signatures. ML-DSA-44 is behind
+the `mldsa44` feature and the FN-DSA-512 scheme behind the `fndsa512` feature. Both are off
+by default.
 
 > [!WARNING]
 > This crate has not been audited and is not ready for production use.
@@ -19,7 +21,9 @@ The wrapper is a separate crate because it needs a C toolchain; consumers who on
 fastcrypto's classical schemes do not pay that cost. On
 the ML-DSA side this crate adds no cryptography of its own, only the trait
 implementations, serialization, and the key-management contract the rest of Sui
-relies on. The SLH-DSA side is implemented here directly, in pure Rust.
+relies on. The SLH-DSA side is implemented here directly, in pure Rust. FN-DSA-512 is
+pure Rust too, through Thomas Pornin's `fn-dsa` crates; this crate adds the trait layer,
+the key-management contract, a domain separation tag and a check of the public key hash.
 
 ## The trait layer's contract
 
@@ -56,11 +60,48 @@ an upper bound): key generation 105.5 ms, sign 805 ms, verify 761 µs. Slow sign
 and a signature that caching cannot shrink are why this scheme targets Move
 smart-contract vaults rather than the native transaction path.
 
+## FN-DSA-512 (custom scheme)
+
+`src/fndsa512/` wraps version 0.4.0 of the
+[`fn-dsa`](https://github.com/pornin/rust-fn-dsa) crates, which implement FN-DSA-512
+(formerly Falcon), behind the same traits.
+
+- This is a custom scheme, defined by `fn-dsa` 0.4.0 and the domain separation tag
+  `SUI_FNDSA512_V1`. It is not compatible with any other FN-DSA or Falcon scheme, or with the
+  final standard. `fn-dsa` promises no compatibility between versions, so a version that
+  changes keys or signatures is another scheme and needs another tag.
+- Private keys are trusted. Only use keys that come from key generation: signing with a
+  crafted one may panic or never return.
+- A private key is stored as the encoded signing key, not as a seed. A key pair is stored as
+  its private key, and the public key is derived from it.
+- A malformed public key is rejected when it is decoded, and a malformed signature when it
+  is verified.
+- Signing is not deterministic, so two signatures of the same message differ.
+- Signing and private key decoding each use about 190 kB of stack in a release build, and up
+  to 510 kB in a debug build.
+
+Sizes:
+
+|             | FN-DSA-512 |
+| ----------- | ---------- |
+| Public key  | 897 B      |
+| Private key | 1,345 B    |
+| Signature   | 666 B      |
+
+Benchmarks, measured on an Apple M1 Pro:
+
+|                      | FN-DSA-512 |
+| -------------------- | ---------- |
+| Sign                 | 210 µs     |
+| Verify               | 16 µs      |
+| Key generation       | 3.6 ms     |
+| Private key decoding | 57 µs      |
+
 ## Testing
 
 ```bash
-# everything, both schemes and both ML-DSA parameter sets
-cargo test -p fastcrypto-pq --features native,mldsa44
+# everything: all schemes and parameter sets
+cargo test -p fastcrypto-pq --features native,mldsa44,fndsa512
 
 # only the SLH-DSA building blocks
 cargo test -p fastcrypto-pq sphincs
@@ -72,7 +113,10 @@ public key derived from each seed must match byte for byte. For ML-DSA-65, inter
 vectors produced by `@noble/post-quantum`, an independent TypeScript implementation of
 FIPS 204, must also reproduce byte for byte through this crate and the wrapper, and its
 signatures must verify here. The ML-DSA known-answer tests live in the wrapper
-repository; the sphincs module's tests live inline with the module.
+repository; the sphincs module's tests live inline with the module. For FN-DSA-512, the
+seeds in vectors produced by c-fn-dsa, Pornin's C implementation of the same scheme, must
+give the same keys and signatures byte for byte, and signatures exactly at and just past
+each limit that verification checks must be accepted and rejected.
 
 ## Benchmarks
 
@@ -82,6 +126,9 @@ cargo bench -p fastcrypto-pq --features native --bench mldsa65
 
 # ML-DSA-44: the same
 cargo bench -p fastcrypto-pq --features native,mldsa44 --bench mldsa44
+
+# FN-DSA-512: the same
+cargo bench -p fastcrypto-pq --features fndsa512 --bench fndsa512
 
 # WOTS+ one-time signatures across parameter sets
 cargo bench -p fastcrypto-pq --bench winternitz_ots

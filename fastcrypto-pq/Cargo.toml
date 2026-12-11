@@ -22,6 +22,12 @@ digest.workspace = true
 serde.workspace = true
 bincode.workspace = true
 zeroize.workspace = true
+# Without AVX2, so that every x86_64 machine runs the same code, and because the AVX2 code in 0.4.0 does
+# not check that G is in range when it decodes a signing key (pornin/rust-fn-dsa#13).
+fn-dsa-comm = { version = "=0.4.0", optional = true, features = ["no_avx2"] }
+fn-dsa-kgen = { version = "=0.4.0", optional = true, features = ["no_avx2"] }
+fn-dsa-sign = { version = "=0.4.0", optional = true, features = ["no_avx2"] }
+fn-dsa-vrfy = { version = "=0.4.0", optional = true, features = ["no_avx2"] }
 
 [features]
 # Forwards to the wrapper's verified assembly backends: NEON on aarch64, AVX2 on x86_64
@@ -29,6 +35,8 @@ zeroize.workspace = true
 native = ["mysten-mldsa-native-rs/native"]
 # ML-DSA-44. Off by default: it compiles another copy of the C into the wrapper.
 mldsa44 = ["mysten-mldsa-native-rs/mldsa44"]
+# FN-DSA-512. Off by default: the scheme has not been audited.
+fndsa512 = ["dep:fn-dsa-comm", "dep:fn-dsa-kgen", "dep:fn-dsa-sign", "dep:fn-dsa-vrfy"]
 
 [dev-dependencies]
 bcs.workspace = true
@@ -36,6 +44,11 @@ criterion = "0.5.1"
 proptest = "1.1.0"
 serde_json = "1.0.93"
 wycheproof.workspace = true
+
+[[bench]]
+name = "fndsa512"
+harness = false
+required-features = ["fndsa512"]
 
 [[bench]]
 name = "mldsa44"
