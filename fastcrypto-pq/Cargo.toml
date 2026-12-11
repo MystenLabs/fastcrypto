@@ -22,6 +22,12 @@ digest.workspace = true
 serde.workspace = true
 bincode.workspace = true
 zeroize.workspace = true
+# FN-DSA-512, pure Rust. FIPS 206 is not final and fn-dsa promises no compatibility before its 1.0,
+# so it is pinned exactly: a bump can change the key and signature formats.
+fn-dsa = { version = "=0.4.0", optional = true }
+# The signing half of fn-dsa, only to turn on no_avx2: on x86_64 with AVX2, the 0.4.0 signing-key
+# decoder does not check that G is in range (pornin/rust-fn-dsa#13). Verification keeps AVX2.
+fn-dsa-sign = { version = "=0.4.0", optional = true, features = ["no_avx2"] }
 
 [features]
 # Forwards to the wrapper's verified assembly backends: NEON on aarch64, AVX2 on x86_64
@@ -29,6 +35,9 @@ zeroize.workspace = true
 native = ["mysten-mldsa-native-rs/native"]
 # ML-DSA-44. Off by default: it compiles another copy of the C into the wrapper.
 mldsa44 = ["mysten-mldsa-native-rs/mldsa44"]
+# Schemes whose standard is not final, so their key and signature formats may still change:
+# FN-DSA-512 (draft FIPS 206). Off by default.
+experimental = ["dep:fn-dsa", "dep:fn-dsa-sign"]
 
 [dev-dependencies]
 bcs.workspace = true
@@ -36,6 +45,11 @@ criterion = "0.5.1"
 proptest = "1.1.0"
 serde_json = "1.0.93"
 wycheproof.workspace = true
+
+[[bench]]
+name = "fndsa512"
+harness = false
+required-features = ["experimental"]
 
 [[bench]]
 name = "mldsa44"
