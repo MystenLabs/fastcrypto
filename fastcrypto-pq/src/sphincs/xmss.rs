@@ -5,9 +5,13 @@
 //!
 //! Callers must ensure that the address input encodes XMSS tree address (layer & tree).
 
-use crate::sphincs::merkle::{build_auth_path, compute_root_from_path, merkle_node};
+use crate::sphincs::hash::TweakableHasher;
+use crate::sphincs::merkle::{
+    build_auth_path, compute_root_from_path_with_hasher, merkle_node_with_hasher,
+};
 use crate::sphincs::winternitz_ots::{
-    wots_pk_from_sig, wots_pk_gen, wots_sign, WotsParams, WotsSignature,
+    wots_pk_from_sig_with_hasher, wots_pk_gen_with_hasher, wots_sign_with_hasher, WotsParams,
+    WotsSignature,
 };
 use crate::sphincs::{Adrs, AdrsType};
 
@@ -47,6 +51,29 @@ fn xmss_tree_adrs(adrs: Adrs, height: impl Into<u32>, index: u32) -> Adrs {
         .with_tree_index(index)
 }
 
+pub(crate) fn xmss_node_with_hasher(
+    params: &XmssParams,
+    sk_seed: &[u8],
+    i: u32,
+    z: u8,
+    hasher: &TweakableHasher,
+    adrs: Adrs,
+) -> XmssNode {
+    assert!(z <= params.h_prime);
+    assert!(i < 2u32.pow(u32::from(params.h_prime - z)));
+
+    let leaf_generator = |idx| {
+        wots_pk_gen_with_hasher(
+            &params.wots,
+            sk_seed,
+            hasher,
+            adrs.with_key_pair_address(idx),
+        )
+    };
+    let adrs_generator = |height, idx| xmss_tree_adrs(adrs, height, idx);
+    merkle_node_with_hasher(&leaf_generator, &adrs_generator, i, u16::from(z), hasher)
+}
+
 /// Compute the XMSS subtree node at height `z` and index `i` (within that height).
 pub fn xmss_node(
     params: &XmssParams,
@@ -56,24 +83,36 @@ pub fn xmss_node(
     pk_seed: &[u8],
     adrs: Adrs,
 ) -> XmssNode {
-    assert!(z <= params.h_prime);
-    assert!(i < 2u32.pow(u32::from(params.h_prime - z)));
-
-    let leaf_generator = |idx| {
-        wots_pk_gen(
-            &params.wots,
-            sk_seed,
-            pk_seed,
-            adrs.with_key_pair_address(idx),
-        )
-    };
-    let adrs_generator = |height, idx| xmss_tree_adrs(adrs, height, idx);
-    merkle_node(&leaf_generator, &adrs_generator, i, u16::from(z), pk_seed)
+    xmss_node_with_hasher(params, sk_seed, i, z, &TweakableHasher::new(pk_seed), adrs)
 }
 
 // ------------------------------------------------------------------
 //                          Public API
 // ------------------------------------------------------------------
+
+pub(crate) fn xmss_sign_with_hasher(
+    params: &XmssParams,
+    sk_seed: &[u8],
+    msg: &[u8],
+    wots_idx: u32,
+    hasher: &TweakableHasher,
+    adrs: Adrs,
+) -> XmssSignature {
+    let node_at =
+        |height, sib| xmss_node_with_hasher(params, sk_seed, sib, height as u8, hasher, adrs);
+    let auth = build_auth_path(u16::from(params.h_prime), wots_idx, node_at);
+
+    XmssSignature {
+        wots: wots_sign_with_hasher(
+            &params.wots,
+            sk_seed,
+            hasher,
+            adrs.with_key_pair_address(wots_idx),
+            msg,
+        ),
+        auth,
+    }
+}
 
 pub fn xmss_sign(
     params: &XmssParams,
@@ -83,19 +122,38 @@ pub fn xmss_sign(
     pk_seed: &[u8],
     adrs: Adrs,
 ) -> XmssSignature {
-    let node_at = |height, sib| xmss_node(params, sk_seed, sib, height as u8, pk_seed, adrs);
-    let auth = build_auth_path(u16::from(params.h_prime), wots_idx, node_at);
+    xmss_sign_with_hasher(
+        params,
+        sk_seed,
+        msg,
+        wots_idx,
+        &TweakableHasher::new(pk_seed),
+        adrs,
+    )
+}
 
-    XmssSignature {
-        wots: wots_sign(
-            &params.wots,
-            sk_seed,
-            pk_seed,
-            adrs.with_key_pair_address(wots_idx),
-            msg,
-        ),
-        auth,
-    }
+pub(crate) fn xmss_pk_from_sig_with_hasher(
+    params: &XmssParams,
+    idx: u32,
+    sig: &XmssSignature,
+    msg: &[u8],
+    hasher: &TweakableHasher,
+    adrs: Adrs,
+) -> Vec<u8> {
+    assert_eq!(
+        sig.auth.len(),
+        params.h_prime as usize,
+        "auth path length doesn't match h_prime"
+    );
+    let leaf = wots_pk_from_sig_with_hasher(
+        &params.wots,
+        &sig.wots,
+        msg,
+        hasher,
+        adrs.with_key_pair_address(idx),
+    );
+    let adrs_generator = |height, parent_idx| xmss_tree_adrs(adrs, height, parent_idx);
+    compute_root_from_path_with_hasher(leaf, idx, &sig.auth, hasher, adrs_generator)
 }
 
 pub fn xmss_pk_from_sig(
@@ -106,15 +164,7 @@ pub fn xmss_pk_from_sig(
     pk_seed: &[u8],
     adrs: Adrs,
 ) -> Vec<u8> {
-    let leaf = wots_pk_from_sig(
-        &params.wots,
-        &sig.wots,
-        msg,
-        pk_seed,
-        adrs.with_key_pair_address(idx),
-    );
-    let adrs_generator = |height, parent_idx| xmss_tree_adrs(adrs, height, parent_idx);
-    compute_root_from_path(leaf, idx, &sig.auth, pk_seed, adrs_generator)
+    xmss_pk_from_sig_with_hasher(params, idx, sig, msg, &TweakableHasher::new(pk_seed), adrs)
 }
 
 #[cfg(test)]
