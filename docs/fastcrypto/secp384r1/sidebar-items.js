@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SECP384R1_KEYPAIR_LENGTH","SECP384R1_PRIVATE_KEY_LENGTH","SECP384R1_PUBLIC_KEY_LENGTH","SECP384R1_SIGNATURE_LENGTH"],"struct":["Secp384r1KeyPair","Secp384r1PrivateKey","Secp384r1PublicKey","Secp384r1Signature"],"type":["Secp384r1PublicKeyAsBytes","Secp384r1SignatureAsBytes"]};
