@@ -23,10 +23,10 @@ mod zklogin_benches {
     use fastcrypto_zkp::bn254::zk_login_api::{CircuitVersion, ZkLoginEnv};
     use imbl::hashmap::HashMap as ImHashMap;
 
-    /// Benchmark the `fastcrypto_zkp::bn254::zk_login_api::verify_zk_login` function and it's main
+    /// Benchmark the `fastcrypto_zkp::bn254::zk_login_api::verify_zk_login_v1` function and it's main
     /// sub-functions.
-    fn verify_zk_login(c: &mut Criterion) {
-        // The `verify_zk_login` function has three non-trivial sub-functions:
+    fn verify_zk_login_v1(c: &mut Criterion) {
+        // The `verify_zk_login_v1` function has three non-trivial sub-functions:
         // 1. `as_arkworks` - Convert the proof to an arkworks proof.
         // 2. `calculate_all_inputs_hash_v1` - Calculate the poseidon hash of all inputs.
         // 3. `verify_zk_login_proof_with_fixed_vk` - Verify the proof.
@@ -67,10 +67,10 @@ mod zklogin_benches {
             })
             .unwrap();
 
-        // Benchmark the `as_arkworks` function called by `verify_zk_login`.
+        // Benchmark the `as_arkworks` function called by `verify_zk_login_v1`.
         let input_clone = input.clone();
         c.bench_function("verify_zk_login/as_arkworks", move |b| {
-            b.iter(|| input_clone.get_proof().unwrap())
+            b.iter(|| input_clone.get_proof_v1().unwrap())
         });
 
         // Benchmark `calculate_all_inputs_hash_v1` with a warm modulus-hash cache.
@@ -104,8 +104,8 @@ mod zklogin_benches {
             .calculate_all_inputs_hash_v1(&eph_pubkey, &modulus, max_epoch)
             .unwrap();
 
-        // Benchmark the `verify_zk_login_proof_with_fixed_vk` function called by `verify_zk_login`.
-        let proof = input.get_proof().unwrap();
+        // Benchmark the `verify_zk_login_proof_with_fixed_vk` function called by `verify_zk_login_v1`.
+        let proof = input.get_proof_v1().unwrap();
         c.bench_function(
             "verify_zk_login/verify_zk_login_proof_with_fixed_vk",
             move |b| {
@@ -120,13 +120,13 @@ mod zklogin_benches {
             },
         );
 
-        // Benchmark the entire `verify_zk_login` function with cache hit.
+        // Benchmark the entire `verify_zk_login_v1` function with cache hit.
         let input_warm = input.clone();
         let eph_warm = eph_pubkey.clone();
         let map_warm = map.clone();
         c.bench_function("verify_zk_login/warm", move |b| {
             b.iter(|| {
-                fastcrypto_zkp::bn254::zk_login_api::verify_zk_login(
+                fastcrypto_zkp::bn254::zk_login_api::verify_zk_login_v1(
                     &input_warm,
                     max_epoch,
                     &eph_warm,
@@ -136,12 +136,12 @@ mod zklogin_benches {
             })
         });
 
-        // Benchmark `verify_zk_login` without cache.
+        // Benchmark `verify_zk_login_v1` without cache.
         c.bench_function("verify_zk_login/cold", move |b| {
             b.iter_batched(
                 clear_cache_for_testing,
                 |_| {
-                    fastcrypto_zkp::bn254::zk_login_api::verify_zk_login(
+                    fastcrypto_zkp::bn254::zk_login_api::verify_zk_login_v1(
                         &input,
                         max_epoch,
                         &eph_pubkey,
@@ -192,7 +192,7 @@ mod zklogin_benches {
         name = zklogin_benches;
         config = Criterion::default();
         // TODO: Add a V2 benchmark after the updated proof and verifying key are available.
-        targets = verify_zk_login, decode_v2_proof,
+        targets = verify_zk_login_v1, decode_v2_proof,
     }
 }
 

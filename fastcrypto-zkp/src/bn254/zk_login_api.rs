@@ -457,7 +457,7 @@ fn insecure_pvk_v2() -> PreparedVerifyingKey<Bn254> {
 }
 
 /// Verify a zkLogin V1 proof.
-pub fn verify_zk_login(
+pub fn verify_zk_login_v1(
     input: &ZkLoginInputs,
     max_epoch: u64,
     eph_pubkey_bytes: &[u8],
@@ -465,7 +465,7 @@ pub fn verify_zk_login(
     env: &ZkLoginEnv,
 ) -> Result<(), FastCryptoError> {
     let jwk = find_jwk(all_jwk, input.get_iss(), input.get_kid())?;
-    let proof = input.get_proof()?;
+    let proof = input.get_proof_v1()?;
     let modulus = jwk.decode_modulus()?;
     let all_inputs_hash =
         input.calculate_all_inputs_hash_v1(eph_pubkey_bytes, &modulus, max_epoch)?;

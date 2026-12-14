@@ -20,7 +20,7 @@ use crate::bn254::zk_login_api::{
 };
 use crate::bn254::{
     zk_login::{VersionedZkLoginInputs, ZkLoginInputs, ZkLoginInputsV2, ZkLoginProofV2, JWK},
-    zk_login_api::verify_zk_login,
+    zk_login_api::verify_zk_login_v1,
 };
 use crate::zk_login_utils::Bn254FrElement;
 use ark_std::rand::rngs::StdRng;
@@ -169,7 +169,7 @@ async fn test_verify_zk_login_google() {
         ),
         content,
     );
-    let res = verify_zk_login(&zk_login_inputs, 10, &eph_pubkey, &map, &ZkLoginEnv::Prod);
+    let res = verify_zk_login_v1(&zk_login_inputs, 10, &eph_pubkey, &map, &ZkLoginEnv::Prod);
     assert!(res.is_ok());
 }
 
@@ -749,7 +749,7 @@ async fn test_verify_zk_login() {
             alg: "RS256".to_string(),},
     );
 
-    let res = verify_zk_login(
+    let res = verify_zk_login_v1(
         &input,
         10000,
         &eph_pubkey_bytes,
@@ -758,7 +758,7 @@ async fn test_verify_zk_login() {
     );
     assert!(res.is_ok());
 
-    let invalid_res = verify_zk_login(
+    let invalid_res = verify_zk_login_v1(
         &invalid_proof_input,
         10000,
         &eph_pubkey_bytes,

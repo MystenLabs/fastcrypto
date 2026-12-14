@@ -622,7 +622,7 @@ impl ZkLoginInputs {
     }
 
     /// Get the proof after the point checks.
-    pub fn get_proof(&self) -> FastCryptoResult<Proof<Bn254>> {
+    pub fn get_proof_v1(&self) -> FastCryptoResult<Proof<Bn254>> {
         self.proof_points.as_arkworks()
     }
 

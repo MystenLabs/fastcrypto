@@ -9,7 +9,7 @@ use crate::bn254::zk_login::fetch_jwks;
 use crate::bn254::{
     utils::{gen_address_seed, get_proof},
     zk_login::{JwkId, OIDCProvider, VersionedZkLoginInputs, ZkLoginInputs, JWK},
-    zk_login_api::{verify_versioned_zk_login, verify_zk_login, ZkLoginEnv},
+    zk_login_api::{verify_versioned_zk_login, verify_zk_login_v1, ZkLoginEnv},
 };
 use ark_std::rand::{rngs::StdRng, SeedableRng};
 use fastcrypto::encoding::{Base64, Encoding};
@@ -198,7 +198,7 @@ async fn test_end_to_end_twitch() {
     );
 
     // Verify it against test vk ok.
-    let res = verify_zk_login(
+    let res = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -208,7 +208,7 @@ async fn test_end_to_end_twitch() {
     assert!(res.is_ok());
 
     // Verify it against prod vk fails.
-    let res_prod = verify_zk_login(
+    let res_prod = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -240,7 +240,7 @@ async fn test_end_to_end_kakao() {
     );
 
     // Verify it against test vk ok.
-    let res = verify_zk_login(
+    let res = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -250,7 +250,7 @@ async fn test_end_to_end_kakao() {
     assert!(res.is_ok());
 
     // Verify it against prod vk fails.
-    let res_prod = verify_zk_login(
+    let res_prod = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -281,7 +281,7 @@ async fn test_end_to_end_apple() {
     );
 
     // Verify it against test vk ok.
-    let res = verify_zk_login(
+    let res = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -291,7 +291,7 @@ async fn test_end_to_end_apple() {
     assert!(res.is_ok());
 
     // Verify it against prod vk fails.
-    let res_prod = verify_zk_login(
+    let res_prod = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -322,7 +322,7 @@ async fn test_end_to_end_slack() {
     );
 
     // Verify it against test vk ok.
-    let res = verify_zk_login(
+    let res = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -332,7 +332,7 @@ async fn test_end_to_end_slack() {
     assert!(res.is_ok());
 
     // Verify it against prod vk fails.
-    let res_prod = verify_zk_login(
+    let res_prod = verify_zk_login_v1(
         &zk_login_inputs,
         max_epoch,
         &eph_pubkey,
@@ -381,7 +381,7 @@ async fn test_end_to_end_all_providers() {
         );
 
         // Verify it against test vk ok.
-        let res = verify_zk_login(
+        let res = verify_zk_login_v1(
             &zk_login_inputs,
             max_epoch,
             &eph_pubkey,
@@ -391,7 +391,7 @@ async fn test_end_to_end_all_providers() {
         assert!(res.is_ok());
 
         // Verify it against prod vk fails.
-        let res_prod = verify_zk_login(
+        let res_prod = verify_zk_login_v1(
             &zk_login_inputs,
             max_epoch,
             &eph_pubkey,
@@ -515,7 +515,7 @@ async fn test_end_to_end_test_issuer(test_input: TestInputStruct) {
             map.insert(id, jwk);
         }
         // Verify it against test vk ok.
-        let res = verify_zk_login(
+        let res = verify_zk_login_v1(
             &zk_login_inputs,
             max_epoch,
             &eph_pk_bytes,
