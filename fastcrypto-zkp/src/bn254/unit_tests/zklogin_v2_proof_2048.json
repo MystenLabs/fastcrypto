@@ -10,7 +10,7 @@
     "alg": "RS256"
   },
   "response": {
-    "compressedProof": "0xf6f287cdad0ca40d404dbedd8962d5b23ed17c837c7524f806346dfcb475e8245731938849995e4869f1d906865c7c477b930a27aa5777f2feac210a36dd1122b3a9c9b58125df7322e538d37a98358eda7f11d7ac9e746ffdaa62bbcec46d2689a0b893c7670fe48b085dc8198ca945c00ae09917e3107c977cbe2383505aae",
+    "compressedProof": "0x6b083709b177adbb5b3cf54d03f1e538276fa7aa778090cf145b47e0d7ea84818cb62ffe0e254a560bd77a2d1d7552b284edbf1b57cdcb35e99d611180521b269a1bd9db4e0ce79102c88601a803937d05dac62656beebda37ddc3eeb4c5c58b8e7bf1dfb9fafab5be0780afd902d34881e217566227e085ede5912a9dbf3f92",
     "extIssAscii": "\"iss\":\"https://oauth.sui.io\",",
     "headerJson": "{\"kid\":\"sui-key-id\",\"typ\":\"JWT\",\"alg\":\"RS256\"}",
     "addressSeedSha256": "0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7"

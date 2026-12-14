@@ -14,7 +14,7 @@ use crate::bn254::{
 use ark_std::rand::{rngs::StdRng, SeedableRng};
 use fastcrypto::encoding::{Base64, Encoding};
 use fastcrypto::error::FastCryptoError;
-use fastcrypto::hash::{HashFunction, Sha256};
+use fastcrypto::hash::{Blake2b256, HashFunction};
 use fastcrypto::jwt_utils::parse_and_validate_jwt;
 use fastcrypto::{ed25519::Ed25519KeyPair, traits::KeyPair};
 use imbl::HashMap as ImHashMap;
@@ -57,7 +57,7 @@ async fn prove_and_verify_v2(
     salt: &[u8; 16],
     sub: &str,
 ) {
-    let eph_pubkey_hash = Sha256::digest(eph_pubkey).digest;
+    let eph_pubkey_hash = Blake2b256::digest(eph_pubkey).digest;
     let nonce = get_nonce_v2(&eph_pubkey_hash, max_epoch, jwt_randomness);
     let client = reqwest::Client::new();
     let jwt = issue_v2_test_jwt(&client, &nonce, sub).await;
@@ -66,7 +66,7 @@ async fn prove_and_verify_v2(
         &jwt,
         max_epoch,
         jwt_randomness,
-        eph_pubkey,
+        &eph_pubkey_hash,
         salt,
         &v2_prover_url(),
     )
@@ -124,37 +124,41 @@ async fn test_end_to_end_v2_prover_rejects_wrong_nonce() {
     let max_epoch = 10;
     let jwt_randomness = [0; 16];
     let salt = [1; 16];
-    let nonce = get_nonce_v2(
-        &Sha256::digest(&eph_pubkey).digest,
-        max_epoch,
-        &jwt_randomness,
-    );
+    let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
+    let nonce = get_nonce_v2(&eph_pubkey_hash, max_epoch, &jwt_randomness);
     let client = reqwest::Client::new();
     let jwt = issue_v2_test_jwt(&client, &nonce, "904448692").await;
 
     let mut wrong_randomness = jwt_randomness;
     wrong_randomness[15] ^= 1;
-    let result = get_proof_v2(
-        &client,
-        &jwt,
-        max_epoch,
-        &wrong_randomness,
-        &eph_pubkey,
-        &salt,
-        &v2_prover_url(),
-    )
-    .await;
-    assert!(
-        matches!(&result, Err(FastCryptoError::GeneralError(message)) if message.contains("400 Bad Request")),
-        "expected the prover to reject the mismatched nonce with HTTP 400, got {result:?}"
-    );
+    let mut wrong_hash = eph_pubkey_hash;
+    wrong_hash[0] ^= 1;
+    for (hash, randomness) in [
+        (&eph_pubkey_hash, &wrong_randomness),
+        (&wrong_hash, &jwt_randomness),
+    ] {
+        let result = get_proof_v2(
+            &client,
+            &jwt,
+            max_epoch,
+            randomness,
+            hash,
+            &salt,
+            &v2_prover_url(),
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(FastCryptoError::GeneralError(message)) if message.contains("400 Bad Request")),
+            "expected the prover to reject the mismatched nonce with HTTP 400, got {result:?}"
+        );
+    }
 
     get_proof_v2(
         &client,
         &jwt,
         max_epoch,
         &jwt_randomness,
-        &eph_pubkey,
+        &eph_pubkey_hash,
         &salt,
         &v2_prover_url(),
     )

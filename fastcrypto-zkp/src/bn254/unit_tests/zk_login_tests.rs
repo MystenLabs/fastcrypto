@@ -28,7 +28,7 @@ use ark_std::rand::SeedableRng;
 use fastcrypto::ed25519::Ed25519KeyPair;
 use fastcrypto::encoding::{Base64, Encoding, Hex};
 use fastcrypto::error::FastCryptoError;
-use fastcrypto::hash::{HashFunction, Sha256};
+use fastcrypto::hash::{Blake2b256, HashFunction};
 use fastcrypto::jwt_utils::JWTHeader;
 use fastcrypto::rsa::{Base64UrlUnpadded, Encoding as _};
 use fastcrypto::traits::{KeyPair, Signer, VerifyingKey};
@@ -607,7 +607,7 @@ fn test_verify_zk_login_id_and_iss() {
 
 #[test]
 fn test_v2_public_inputs_hash_matches_circuit_fixture() {
-    // https://github.com/MystenLabs/zklogin-circuits/blob/98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b/test/circuits/sha256-transcripts.circom.test.js#L244-L326
+    // https://github.com/MystenLabs/zklogin-circuits/blob/acbb9adad9e167dccc7e7d512d1d915e4acb1a61/test/v2/circuits/sha256-transcripts.circom.test.js#L244-L323
     let input = ZkLoginInputsV2 {
         compressed_proof: super::ZkLoginProofV2(Default::default()),
         ext_iss_ascii: "\"iss\":\"https://issuer.example\",".to_string(),
@@ -625,7 +625,7 @@ fn test_v2_public_inputs_hash_matches_circuit_fixture() {
     eph_pubkey.extend(
         Hex::decode("123456789abcdef00112233445566778899aabbccddeeff00fedcba987654321").unwrap(),
     );
-    let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+    let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
     let modulus =
         ((BigUint::from(1u8) << 2047usize) + BigUint::from(0x123456789abcdefu64)).to_bytes_be();
     let max_epoch = 0x1020304050607080;
@@ -640,7 +640,7 @@ fn test_v2_public_inputs_hash_matches_circuit_fixture() {
 
     assert_eq!(
         hash.to_string(),
-        "10055516041686918213620150782216842656718491033112874618228320470549855286755"
+        "10386695727448270905837067868603711388052183528705165614941381282639758958278"
     );
 }
 
@@ -799,12 +799,9 @@ fn test_bitarray_to_bytearray() {
     assert!(bitarray_to_bytearray(&[0; 17]).is_err());
 }
 
-/// A real response of the dev-v2 prover for the zklogin-circuits@98f83f0 circuit.
+/// Captured from prover-dev /v2 with a BLAKE2b key commitment and max epoch 10.
 /// The JWT came from jwt-tester with its 8192-bit key `sui-key-id-8192`.
-/// Wallet inputs: test/vectors/sampleWalletInputs.json (max epoch 10) with a random salt.
-/// The prover sent the proof as decimal strings and the header as base64url.
-/// This copy has the same proof in the hex form and the decoded header.
-const DEV_V2_PROVER_RESPONSE: &str = r##"{"compressedProof":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e","extIssAscii":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerJson":"{\"kid\":\"sui-key-id-8192\",\"typ\":\"JWT\",\"alg\":\"RS256\"}","addressSeedSha256":"0x6cf4834879b9d06e73191ab9403b84dfdb2a113815b40ae1c5b55d1f7e6208f0"}"##;
+const DEV_V2_PROVER_RESPONSE: &str = r##"{"compressedProof":"0xc3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a41070523080a2c6c0cd485d80bd860c2691ba919ed34ad94f1a9370d09b105ac","extIssAscii":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerJson":"{\"kid\":\"sui-key-id-8192\",\"typ\":\"JWT\",\"alg\":\"RS256\"}","addressSeedSha256":"0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7"}"##;
 
 #[test]
 fn test_v2_proof_points_wire_formats() {
@@ -814,10 +811,10 @@ fn test_v2_proof_points_wire_formats() {
     // The compressed form is fixed. A change here breaks the V2 wire format.
     // Each coordinate is little-endian. The top bit is set if y is the larger of y and -y.
     let expected = concat!(
-        "19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08", // a.x
-        "409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f60108", // b.x.c0
-        "4df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b", // b.x.c1
-        "052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e", // c.x
+        "c3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8", // a.x
+        "e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707", // b.x.c0
+        "fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a", // b.x.c1
+        "41070523080a2c6c0cd485d80bd860c2691ba919ed34ad94f1a9370d09b105ac", // c.x
     );
     assert_eq!(Hex::encode(proof.to_bytes()), expected);
 
@@ -894,7 +891,7 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
     assert!(input.get_proof().is_err());
 }
 
-/// Copied from [the shared v2 vectors](https://github.com/MystenLabs/zklogin-circuits/blob/0702bf6dfd459ec301260f3920924d0de1950dd9/test/vectors/v2.json).
+/// Copied from [the shared v2 vectors](https://github.com/MystenLabs/zklogin-circuits/blob/acbb9adad9e167dccc7e7d512d1d915e4acb1a61/test/vectors/v2.json).
 const V2_VECTORS: &str = include_str!("../zklogin_v2_vectors.json");
 
 #[test]
@@ -905,7 +902,11 @@ fn test_v2_nonce_vectors() {
     for case in cases {
         let inputs = &case["inputs"];
         let eph_pubkey = Hex::decode(inputs["ephemeralPublicKey"].as_str().unwrap()).unwrap();
-        let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+        let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
+        assert_eq!(
+            Hex::encode_with_format(eph_pubkey_hash),
+            case["expected"]["ephPubkeyHash"]
+        );
         let max_epoch = inputs["maxEpoch"].as_str().unwrap().parse().unwrap();
         let randomness = inputs["randomness"]
             .as_str()
@@ -1002,7 +1003,12 @@ fn test_v2_login_vectors() {
         assert_eq!(header_base64, jwt.split('.').next().unwrap(), "{name}");
 
         let eph_pubkey = Hex::decode(inputs["ephemeralPublicKey"].as_str().unwrap()).unwrap();
-        let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+        let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
+        assert_eq!(
+            Hex::encode_with_format(eph_pubkey_hash),
+            expected["ephPubkeyHash"],
+            "{name}"
+        );
         let modulus = Base64UrlUnpadded::decode_vec(inputs["jwk"]["n"].as_str().unwrap()).unwrap();
         let max_epoch = inputs["maxEpoch"].as_str().unwrap().parse().unwrap();
         let hash = input
@@ -1099,7 +1105,7 @@ fn test_verify_dev_v2_prover_response_with_2048_bit_key() {
     );
 
     let eph_pubkey = Base64::decode(fixture["ephemeralPublicKey"].as_str().unwrap()).unwrap();
-    let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+    let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
     verify_versioned_zk_login(
         &inputs,
         fixture["maxEpoch"].as_u64().unwrap(),
@@ -1117,7 +1123,7 @@ const JWT_TESTER_8192_N: &str = "lViYJOuLB6EZenCimgyWrwOH_QBEkCZxSIEfcQgP5MrZkRl
 fn test_verify_dev_v2_prover_response() {
     let iss = "https://jwt-tester.mystenlabs.com";
     let eph_pubkey = Base64::decode("ALnG7hYw7z5xEUSmSNsGu7IoT3J0z77lP/zuUDzBpJIA").unwrap();
-    let eph_pubkey_hash = Sha256::digest(&eph_pubkey).digest;
+    let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
     let max_epoch = 10;
     let jwk_id = JwkId::new(iss.to_string(), "sui-key-id-8192".to_string());
     let mut all_jwk = ImHashMap::new();
@@ -1177,7 +1183,7 @@ fn test_verify_dev_v2_prover_response() {
     // A different ephemeral public key scheme flag changes the public input.
     let mut other_eph_pubkey = eph_pubkey;
     other_eph_pubkey[0] ^= 1;
-    let other_eph_pubkey_hash = Sha256::digest(&other_eph_pubkey).digest;
+    let other_eph_pubkey_hash = Blake2b256::digest(&other_eph_pubkey).digest;
     assert!(verify_versioned_zk_login(
         &inputs,
         max_epoch,
@@ -1194,7 +1200,7 @@ fn test_verify_dev_v2_prover_response() {
     signing_key.public().verify(message, &signature).unwrap();
     let mut signer_pubkey = vec![0x00];
     signer_pubkey.extend_from_slice(signing_key.public().as_ref());
-    let signer_pubkey_hash = Sha256::digest(&signer_pubkey).digest;
+    let signer_pubkey_hash = Blake2b256::digest(&signer_pubkey).digest;
     assert_eq!(
         verify_versioned_zk_login(
             &inputs,

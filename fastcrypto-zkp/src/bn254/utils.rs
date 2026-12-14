@@ -5,7 +5,7 @@ use crate::bn254::zk_login::poseidon_zk_login;
 use crate::bn254::zk_login::{OIDCProvider, VersionedZkLoginInputs, ZkLoginInputsReader};
 use crate::bn254::zk_login_api::Bn254Fr;
 use crate::zk_login_utils::Bn254FrElement;
-use fastcrypto::encoding::Base64;
+use fastcrypto::encoding::Hex;
 use fastcrypto::error::{FastCryptoError, FastCryptoResult};
 use fastcrypto::hash::{Blake2b256, HashFunction, Sha256};
 use fastcrypto::rsa::Base64UrlUnpadded;
@@ -78,7 +78,7 @@ pub fn get_oidc_url(
 }
 
 /// Return the OIDC authorization URL with a zkLogin V2 nonce.
-/// `eph_pubkey_hash` is SHA-256 of the scheme flag followed by the public key bytes.
+/// `eph_pubkey_hash` is BLAKE2b-256 of the scheme flag followed by the public key bytes.
 pub fn get_oidc_url_v2(
     provider: OIDCProvider,
     eph_pubkey_hash: &[u8; 32],
@@ -162,7 +162,7 @@ pub fn get_nonce(
         .to_string())
 }
 
-/// Derive the zkLogin V2 nonce from the caller's SHA-256 digest of the scheme-flagged key.
+/// Derive the zkLogin V2 nonce from the caller's BLAKE2b-256 digest of the scheme-flagged key.
 ///
 /// Hash the 32-byte key digest, 8-byte big-endian epoch, and 16-byte randomness together
 /// with SHA-256. Encode the last 20 bytes of the resulting digest as unpadded base64url.
@@ -246,8 +246,7 @@ pub async fn get_proof(
 
 /// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
 ///
-/// The prover requires the scheme flag followed by the original public key bytes.
-/// Pass the key whose digest was used for [`get_nonce_v2`], along with the same epoch and randomness.
+/// Pass the same ephemeral public key hash, epoch, and randomness used for [`get_nonce_v2`].
 ///
 /// This decodes the prover response. To check that it matches the request, compare its header and
 /// extended issuer claim with the original JWT. Compare its address seed with the seed recomputed
@@ -257,7 +256,7 @@ pub async fn get_proof_v2(
     jwt_token: &str,
     max_epoch: u64,
     jwt_randomness: &[u8; 16],
-    eph_pubkey: &[u8],
+    eph_pubkey_hash: &[u8; 32],
     salt: &[u8; 16],
     prover_url: &str,
 ) -> FastCryptoResult<VersionedZkLoginInputs> {
@@ -265,7 +264,7 @@ pub async fn get_proof_v2(
         .post(prover_url)
         .json(&json!({
             "jwt": jwt_token,
-            "extendedEphemeralPublicKey": Base64::from_bytes(eph_pubkey),
+            "ephPubkeyHash": Hex::encode_with_format(eph_pubkey_hash),
             "maxEpoch": max_epoch.to_string(),
             "jwtRandomness": u128::from_be_bytes(*jwt_randomness).to_string(),
             "salt": u128::from_be_bytes(*salt).to_string(),

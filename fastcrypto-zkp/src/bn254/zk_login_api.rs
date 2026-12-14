@@ -480,7 +480,7 @@ pub fn verify_zk_login_v1(
 /// Verify a versioned zkLogin proof.
 ///
 /// Supply trusted issuer keys in `all_jwk`. Verify the ephemeral signature and compute
-/// `eph_pubkey_hash` as SHA-256 over the scheme flag followed by the same public key bytes.
+/// `eph_pubkey_hash` as BLAKE2b-256 over the scheme flag followed by the same public key bytes.
 /// Check `max_epoch` against the current epoch. Derive the zkLogin address from the parsed
 /// issuer and the 32-byte address seed, then compare it with the expected signer address.
 pub fn verify_versioned_zk_login(

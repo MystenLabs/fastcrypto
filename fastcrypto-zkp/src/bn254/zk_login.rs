@@ -727,7 +727,7 @@ impl ZkLoginInputsV2 {
         Ok((iss, kid))
     }
 
-    /// Mirrors [`encodePublicInputsTranscript`](https://github.com/MystenLabs/zklogin-circuits/blob/98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b/src/lib/sha256Transcripts.ts#L127-L146).
+    /// Mirrors [`encodePublicInputsTranscript`](https://github.com/MystenLabs/zklogin-circuits/blob/acbb9adad9e167dccc7e7d512d1d915e4acb1a61/src/v2/sha256Transcripts.ts#L126-L146).
     /// Append the 32-byte key commitment, 32-byte address seed, and big-endian epoch.
     /// Prefix the issuer and unpadded base64url header with their original lengths
     /// as big-endian u16s, then right-pad each field to its circuit width.
