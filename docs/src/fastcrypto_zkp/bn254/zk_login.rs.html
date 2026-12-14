@@ -755,7 +755,7 @@
 <a href=#755 id=755 data-nosnippet>755</a>        }
 <a href=#756 id=756 data-nosnippet>756</a>    }
 <a href=#757 id=757 data-nosnippet>757</a>
-<a href=#758 id=758 data-nosnippet>758</a>    <span class="kw">let </span>last_char_offset = (i + s.len() <span class="kw">as </span>u8 - <span class="number">1</span>) % <span class="number">4</span>;
+<a href=#758 id=758 data-nosnippet>758</a>    <span class="kw">let </span>last_char_offset = (<span class="kw-2">*</span>i <span class="kw">as </span>usize + s.len() - <span class="number">1</span>) % <span class="number">4</span>;
 <a href=#759 id=759 data-nosnippet>759</a>    <span class="kw">match </span>last_char_offset {
 <a href=#760 id=760 data-nosnippet>760</a>        <span class="number">3 </span>=&gt; {}
 <a href=#761 id=761 data-nosnippet>761</a>        <span class="number">2 </span>=&gt; {
