@@ -28,6 +28,7 @@ use fastcrypto::ed25519::Ed25519KeyPair;
 use fastcrypto::encoding::{Encoding, Hex};
 use fastcrypto::error::FastCryptoError;
 use fastcrypto::jwt_utils::{parse_and_validate_jwt, JWTHeader};
+use fastcrypto::rsa::{Base64UrlUnpadded, Encoding as _};
 use fastcrypto::traits::KeyPair;
 use imbl::hashmap::HashMap as ImHashMap;
 use num_bigint::BigUint;
@@ -241,6 +242,45 @@ fn test_decode_base64() {
         decode_base64_url("yJhdWQiOiJkMzFpY3FsNmw4eHpwYTdlZjMxenR4eXNzNDZvY2siLC", &3).unwrap_err(),
         FastCryptoError::GeneralError("Invalid first_char_offset".to_string())
     );
+}
+
+#[test]
+fn test_decode_base64_long_input() {
+    // The length of the base64 string is not bounded, and lengths of 254, 255 or 256 (mod 256) used to
+    // overflow a u8 and panic when overflow checks are enabled.
+    let text = "0123456789abcdefghijklmnopqrstuvwxyz".repeat(20);
+    let encoded = Base64UrlUnpadded::encode_string(text.as_bytes());
+
+    // `len` base64 chars starting at char `i` of a group of 4 decode to the bytes from `i` up to the
+    // end of the last complete group.
+    for (i, len) in [(0u8, 256), (0, 512), (1, 255), (2, 254)] {
+        let s = &encoded[i as usize..i as usize + len];
+        assert_eq!(
+            decode_base64_url(s, &i).unwrap(),
+            text[i as usize..(i as usize + len) * 3 / 4]
+        );
+    }
+
+    // The last char is in the middle of a group, so this is an error and not a panic.
+    assert_eq!(
+        decode_base64_url(&encoded[2..257], &2).unwrap_err(),
+        FastCryptoError::GeneralError("Invalid last_char_offset".to_string())
+    );
+
+    // Same through the public parsing path: the claim is not valid JSON, so an error is returned.
+    for (i, len) in [(0u8, 256), (0, 512), (1, 255), (2, 254)] {
+        assert_eq!(
+            JWTDetails::new(
+                "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IjEifQ",
+                &Claim {
+                    value: encoded[i as usize..i as usize + len].to_string(),
+                    index_mod_4: i
+                }
+            )
+            .unwrap_err(),
+            FastCryptoError::GeneralError("Invalid extended claim".to_string())
+        );
+    }
 }
 
 #[test]

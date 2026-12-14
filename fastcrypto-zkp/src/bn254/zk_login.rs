@@ -755,7 +755,7 @@ fn decode_base64_url(s: &str, i: &u8) -> Result<String, FastCryptoError> {
         }
     }
 
-    let last_char_offset = (i + s.len() as u8 - 1) % 4;
+    let last_char_offset = (*i as usize + s.len() - 1) % 4;
     match last_char_offset {
         3 => {}
         2 => {
