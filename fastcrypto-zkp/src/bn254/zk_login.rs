@@ -681,7 +681,7 @@ impl ZkLoginInputs {
 /// All inputs required for V2 proof verification. V2 carries the exact decoded extended issuer
 /// claim instead of a base64-encoded JWT payload fragment.
 #[serde_with::serde_as]
-#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZkLoginInputsV2 {
     /// A 128-byte compressed proof, represented in JSON as "0x" followed by 256 hex characters.
@@ -724,19 +724,28 @@ impl ZkLoginInputsV2 {
     }
 
     /// Check the issuer and header against the circuit limits, then extract the issuer and key ID.
-    pub(super) fn parse_iss_and_kid(&self) -> Result<(String, String), FastCryptoError> {
+    pub fn parse_iss_and_kid(&self) -> Result<(String, String), FastCryptoError> {
         let config = CircuitVersion::V2.config();
         let header_base64_len = Base64UrlUnpadded::encoded_len(self.header_json.as_bytes());
         if header_base64_len > usize::from(config.max_header_len_b64) {
             return Err(FastCryptoError::GeneralError("Header too long".to_string()));
         }
         // Serde also accepts positional arrays for structs. A JWT header must be an object.
-        if !self.header_json.trim_start().starts_with('{') {
+        if !self
+            .header_json
+            .trim_start_matches([' ', '\t', '\n', '\r'])
+            .starts_with('{')
+        {
             return Err(FastCryptoError::InvalidInput);
         }
         let iss = parse_v2_ext_iss(&self.ext_iss_ascii)?;
         let kid = JWTHeader::from_json(self.header_json.as_bytes())?.kid;
         Ok((iss, kid))
+    }
+
+    /// Return the 32-byte SHA-256 address seed.
+    pub fn address_seed_sha256(&self) -> &[u8; 32] {
+        &self.address_seed_sha256
     }
 
     /// Append the 32-byte key commitment, 32-byte address seed, and big-endian epoch.
@@ -776,7 +785,7 @@ impl ZkLoginInputsV2 {
 }
 
 /// Versioned inputs for the extended zkLogin verifier.
-#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub enum VersionedZkLoginInputs {
     /// Inputs for the V2 circuit.
     V2(ZkLoginInputsV2),
@@ -813,6 +822,9 @@ impl ZkLoginProof {
 /// As in V1, decoding does only cheap checks. Verification does the subgroup check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZkLoginProofV2(Proof<Bn254>);
+
+// `ark_groth16::Proof` implements `PartialEq` over `G1Affine` and `G2Affine`, which are `Eq`.
+impl Eq for ZkLoginProofV2 {}
 
 impl ZkLoginProofV2 {
     /// The length of a compressed BN254 Groth16 proof: G1 (32) + G2 (64) + G1 (32).
@@ -900,14 +912,14 @@ fn parse_v2_ext_iss(ext_iss: &str) -> Result<String, FastCryptoError> {
         .strip_suffix(',')
         .or_else(|| ext_iss.strip_suffix('}'))
         .ok_or(FastCryptoError::InvalidInput)?;
-    if !body
-        .trim_start_matches([' ', '\t', '\n', '\r'])
-        .starts_with("\"iss\"")
-    {
+    if !body.starts_with("\"iss\"") {
         return Err(FastCryptoError::InvalidInput);
     }
     let parsed: ExtIss =
         serde_json::from_str(&format!("{{{body}}}")).map_err(|_| FastCryptoError::InvalidInput)?;
+    if parsed.iss.is_empty() {
+        return Err(FastCryptoError::InvalidInput);
+    }
     Ok(parsed.iss)
 }
 

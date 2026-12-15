@@ -11,7 +11,9 @@ mod zklogin_benches {
     use ark_std::rand::SeedableRng;
     use criterion::{BatchSize, Criterion};
     use fastcrypto::ed25519::Ed25519KeyPair;
+    use fastcrypto::encoding::{Base64, Encoding as _};
     use fastcrypto::error::FastCryptoError;
+    use fastcrypto::hash::{Blake2b256, HashFunction};
     use fastcrypto::rsa::{Base64UrlUnpadded, Encoding};
     use fastcrypto::traits::KeyPair;
     use fastcrypto_zkp::bn254::utils::gen_address_seed;
@@ -19,8 +21,10 @@ mod zklogin_benches {
     use fastcrypto_zkp::bn254::zk_login::ZkLoginInputs;
     use fastcrypto_zkp::bn254::zk_login::JWK;
     use fastcrypto_zkp::bn254::zk_login::{JwkId, OIDCProvider};
-    use fastcrypto_zkp::bn254::zk_login::{ZkLoginProof, ZkLoginProofV2};
-    use fastcrypto_zkp::bn254::zk_login_api::{CircuitVersion, ZkLoginEnv};
+    use fastcrypto_zkp::bn254::zk_login::{VersionedZkLoginInputs, ZkLoginProof, ZkLoginProofV2};
+    use fastcrypto_zkp::bn254::zk_login_api::{
+        verify_versioned_zk_login, CircuitVersion, ZkLoginEnv,
+    };
     use imbl::hashmap::HashMap as ImHashMap;
 
     /// Benchmark the `fastcrypto_zkp::bn254::zk_login_api::verify_zk_login_v1` function and it's main
@@ -188,11 +192,47 @@ mod zklogin_benches {
         });
     }
 
+    /// Benchmark `verify_versioned_zk_login` (V2) end-to-end with a 2048-bit RSA key.
+    fn verify_zk_login_v2(c: &mut Criterion) {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../src/bn254/unit_tests/zklogin_v2_proof_2048.json"
+        ))
+        .unwrap();
+        let iss = fixture["issuer"].as_str().unwrap().to_string();
+        let kid = fixture["jwk"]["kid"].as_str().unwrap().to_string();
+        let jwk: JWK = serde_json::from_value(fixture["jwk"].clone()).unwrap();
+        let mut map = ImHashMap::new();
+        map.insert(JwkId::new(iss, kid), jwk);
+
+        let inputs = VersionedZkLoginInputs::V2(
+            serde_json::from_value(fixture["response"].clone()).unwrap(),
+        );
+        let max_epoch = fixture["maxEpoch"].as_u64().unwrap();
+        let eph_pubkey = Base64::decode(fixture["ephemeralPublicKey"].as_str().unwrap()).unwrap();
+        let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
+
+        // Sanity check that the fixture verifies before benchmarking.
+        verify_versioned_zk_login(&inputs, max_epoch, &eph_pubkey_hash, &map, &ZkLoginEnv::Test)
+            .unwrap();
+
+        c.bench_function("verify_zk_login_v2/verify", move |b| {
+            b.iter(|| {
+                verify_versioned_zk_login(
+                    &inputs,
+                    max_epoch,
+                    &eph_pubkey_hash,
+                    &map,
+                    &ZkLoginEnv::Test,
+                )
+                .unwrap()
+            })
+        });
+    }
+
     criterion_group! {
         name = zklogin_benches;
         config = Criterion::default();
-        // TODO: Add a V2 benchmark after the updated proof and verifying key are available.
-        targets = verify_zk_login_v1, decode_v2_proof,
+        targets = verify_zk_login_v1, verify_zk_login_v2, decode_v2_proof,
     }
 }
 

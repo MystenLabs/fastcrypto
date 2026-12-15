@@ -649,7 +649,7 @@ fn test_parse_v2_ext_iss() {
         (r#""iss":"A","#, "A"),
         (r#""iss":"A"}"#, "A"),
         (r#""iss":"\u0041","#, "A"),
-        (" \"iss\" :\t\"A\" ,", "A"),
+        ("\"iss\" :\t\"A\" ,", "A"),
         (
             r#""iss":"https:\/\/www.facebook.com","#,
             "https://www.facebook.com",
@@ -657,10 +657,14 @@ fn test_parse_v2_ext_iss() {
     ] {
         assert_eq!(parse_v2_ext_iss(ext_iss).unwrap(), iss, "{ext_iss}");
     }
-    // V2 rejects each of these. It accepts only one member, named `iss`.
+    // V2 rejects each of these. It accepts only one non-empty member starting at `"iss"`.
     for ext_iss in [
         r#""iss":"é","#,
         r#""iss":"A""#,
+        r#""iss":"","#,
+        " \"iss\":\"A\",",
+        r#""iss":"A", "#,
+        r#""iss":"A"} "#,
         r#""\u0069ss":"A","#,
         r#""iss":"A","iss":"B","#,
         r#""sub":"x","iss":"A","#,
@@ -860,13 +864,51 @@ fn test_v2_compressed_proof_rejects_bad_encodings() {
     bad[31] = 0x3f;
     assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
 
-    // The infinity flag with a nonzero x coordinate is not canonical.
-    let mut bad = [0u8; ZkLoginProofV2::BYTE_LENGTH];
-    bad[..32].copy_from_slice(&good[..32]);
-    bad[31] |= 0x40;
-    bad[31] &= !0x80;
-    bad[32..].copy_from_slice(&good[32..]);
+    // The infinity flag with a nonzero x coordinate is not canonical (for a, b, and c).
+    for range in [0..32, 32..96, 96..128] {
+        let mut bad = good;
+        let last = range.end - 1;
+        bad[last] |= 0x40;
+        bad[last] &= !0x80;
+        assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "{range:?}");
+    }
+
+    // Both infinity and y-sign flags set (0xc0) on an otherwise zero point is not canonical.
+    for last in [31, 95, 127] {
+        let mut bad = [0u8; ZkLoginProofV2::BYTE_LENGTH];
+        bad[31] = 0x40;
+        bad[95] = 0x40;
+        bad[127] = 0x40;
+        bad[last] = 0xc0;
+        assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "last={last}");
+    }
+
+    // Out-of-field coordinates for b.x.c0, b.x.c1, and c.x are rejected.
+    for start in [32, 64, 96] {
+        let mut bad = good;
+        bad[start..start + 31].fill(0xff);
+        bad[start + 31] = 0x3f;
+        assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "start={start}");
+    }
+
+    // An x-coordinate whose x^3 + 3 is a non-residue in Fq (not on G1) is rejected.
+    let off_curve_x = (1u64..)
+        .find(|&x| {
+            ark_bn254::G1Affine::get_point_from_x_unchecked(ark_bn254::Fq::from(x), false).is_none()
+        })
+        .unwrap();
+    let mut bad = good;
+    bad[..32].fill(0);
+    bad[..8].copy_from_slice(&off_curve_x.to_le_bytes());
     assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
+
+    // Malformed JSON hex strings are rejected.
+    for bad_hex in [
+        "\"0x00\"",
+        &format!("\"0x{}\"", "zz".repeat(ZkLoginProofV2::BYTE_LENGTH)),
+    ] {
+        assert!(serde_json::from_str::<ZkLoginProofV2>(bad_hex).is_err());
+    }
 
     // BCS accepts exactly 128 bytes.
     let bytes = bcs::to_bytes(&input.proof).unwrap();
@@ -894,11 +936,55 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
         .unwrap();
     assert!(b.is_on_curve() && !b.is_in_correct_subgroup_assuming_on_curve());
 
-    // Decoding accepts the point. The subgroup check rejects it.
+    // Decoding accepts the point. The subgroup check rejects it (both directly and via verify).
     let mut bytes = input.proof.to_bytes();
     b.serialize_compressed(&mut bytes[32..96]).unwrap();
     input.proof = ZkLoginProofV2::from_bytes(&bytes).unwrap();
     assert!(input.get_proof().is_err());
+
+    let iss = "https://jwt-tester.mystenlabs.com";
+    let eph_pubkey = Base64::decode("ALnG7hYw7z5xEUSmSNsGu7IoT3J0z77lP/zuUDzBpJIA").unwrap();
+    let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
+    let mut all_jwk = ImHashMap::new();
+    all_jwk.insert(
+        JwkId::new(iss.to_string(), "sui-key-id-8192".to_string()),
+        JWK {
+            kty: "RSA".to_string(),
+            e: "AQAB".to_string(),
+            n: JWT_TESTER_8192_N.to_string(),
+            alg: "RS256".to_string(),
+        },
+    );
+    assert_eq!(
+        verify_versioned_zk_login(
+            &VersionedZkLoginInputs::V2(input.clone()),
+            10,
+            &eph_pubkey_hash,
+            &all_jwk,
+            &ZkLoginEnv::Test,
+        ),
+        Err(FastCryptoError::InvalidInput)
+    );
+
+    // An all-infinity proof passes decoding and subgroup checks, but fails pairing verification.
+    let mut inf_bytes = [0u8; ZkLoginProofV2::BYTE_LENGTH];
+    inf_bytes[31] = 0x40;
+    inf_bytes[95] = 0x40;
+    inf_bytes[127] = 0x40;
+    input.proof = ZkLoginProofV2::from_bytes(&inf_bytes).unwrap();
+    assert!(input.get_proof().is_ok());
+    assert_eq!(
+        verify_versioned_zk_login(
+            &VersionedZkLoginInputs::V2(input),
+            10,
+            &eph_pubkey_hash,
+            &all_jwk,
+            &ZkLoginEnv::Test,
+        ),
+        Err(FastCryptoError::GeneralError(
+            "Groth16 proof verify failed".to_string()
+        ))
+    );
 }
 
 const V2_VECTORS: &str = include_str!("../zklogin_v2_vectors.json");
@@ -1055,11 +1141,19 @@ fn test_v2_header_checks() {
     );
     assert!(parse(&padded(238)).is_err());
 
-    // The header must be JSON with alg RS256.
-    assert!(parse("not json").is_err());
-    assert!(parse(r#"["RS256","k",null]"#).is_err());
+    // The header must be a JSON object with alg RS256 and a single string kid.
+    for bad_header in [
+        "not json",
+        r#"["RS256","k",null]"#,
+        r#"{"alg":"ES256","kid":"k"}"#,
+        r#"{"alg":"RS256"}"#,
+        r#"{"kid":"k"}"#,
+        r#"{"alg":"RS256","kid":123}"#,
+        r#"{"alg":"RS256","kid":"k1","kid":"k2"}"#,
+    ] {
+        assert!(parse(bad_header).is_err(), "{bad_header}");
+    }
     assert!(parse(r#"  {"alg":"RS256","kid":"k"}"#).is_ok());
-    assert!(parse(r#"{"alg":"ES256","kid":"k"}"#).is_err());
 }
 
 #[test]
@@ -1092,7 +1186,9 @@ fn test_v2_issuer_and_modulus_size_limits() {
     let mut input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
     let expected = input.parse_iss_and_kid().unwrap();
     let padding = " ".repeat(174 - input.ext_iss_ascii.len());
-    input.ext_iss_ascii.insert_str(0, &padding);
+    input
+        .ext_iss_ascii
+        .insert_str(input.ext_iss_ascii.len() - 1, &padding);
     assert_eq!(input.parse_iss_and_kid().unwrap(), expected);
 
     let modulus = Base64UrlUnpadded::decode_vec(JWT_TESTER_8192_N).unwrap();
@@ -1109,7 +1205,9 @@ fn test_v2_issuer_and_modulus_size_limits() {
         Err(FastCryptoError::InputTooLong(1024))
     );
 
-    input.ext_iss_ascii.insert(0, ' ');
+    input
+        .ext_iss_ascii
+        .insert(input.ext_iss_ascii.len() - 1, ' ');
     assert_eq!(
         input.parse_iss_and_kid(),
         Err(FastCryptoError::InvalidInput)
@@ -1196,11 +1294,16 @@ fn test_verify_dev_v2_prover_response() {
     let VersionedZkLoginInputs::V2(original) = &inputs;
     let issuer_and_kid = original.parse_iss_and_kid().unwrap();
     assert_eq!(issuer_and_kid.0, iss);
+    assert_eq!(
+        Hex::encode_with_format(original.address_seed_sha256()),
+        "0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7"
+    );
     assert!(verify(&inputs, max_epoch, &ZkLoginEnv::Test).is_ok());
 
     // The proof still verifies after a BCS round trip.
     let round_trip: VersionedZkLoginInputs =
         bcs::from_bytes(&bcs::to_bytes(&inputs).unwrap()).unwrap();
+    assert_eq!(round_trip, inputs);
     assert!(verify(&round_trip, max_epoch, &ZkLoginEnv::Test).is_ok());
 
     // No production V2 key exists yet.
@@ -1216,9 +1319,12 @@ fn test_verify_dev_v2_prover_response() {
     assert!(verify(&tampered, max_epoch, &ZkLoginEnv::Test).is_err());
 
     // Whitespace changes preserve the issuer and kid but change the bytes bound by the proof.
-    for field in ["headerJson", "extIssAscii"] {
+    for (field, replacement) in [
+        ("headerJson", format!(" {}", original.header_json)),
+        ("extIssAscii", original.ext_iss_ascii.replacen(':', " :", 1)),
+    ] {
         let mut json: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
-        json[field] = format!(" {}", json[field].as_str().unwrap()).into();
+        json[field] = replacement.into();
         let tampered = parse(&json.to_string());
         let VersionedZkLoginInputs::V2(candidate) = &tampered;
         assert_eq!(candidate.parse_iss_and_kid().unwrap(), issuer_and_kid);
@@ -1265,19 +1371,37 @@ fn test_verify_dev_v2_prover_response() {
         ))
     );
 
-    // A caller-supplied key with a different exponent must fail even if its modulus matches.
-    let mut wrong_exponent_jwks = all_jwk.clone();
-    wrong_exponent_jwks.get_mut(&jwk_id).unwrap().e = "Aw".to_string();
-    assert_eq!(
+    // A caller-supplied key with a different exponent, kty, or alg must fail.
+    for mutate in [
+        |jwk: &mut JWK| jwk.e = "Aw".to_string(),
+        |jwk: &mut JWK| jwk.kty = "EC".to_string(),
+        |jwk: &mut JWK| jwk.alg = "RS384".to_string(),
+    ] {
+        let mut bad_jwks = all_jwk.clone();
+        mutate(bad_jwks.get_mut(&jwk_id).unwrap());
+        assert_eq!(
+            verify_versioned_zk_login(
+                &inputs,
+                max_epoch,
+                &eph_pubkey_hash,
+                &bad_jwks,
+                &ZkLoginEnv::Test,
+            ),
+            Err(FastCryptoError::InvalidInput)
+        );
+    }
+
+    // Missing JWK returns a JWK-not-found error.
+    assert!(matches!(
         verify_versioned_zk_login(
             &inputs,
             max_epoch,
             &eph_pubkey_hash,
-            &wrong_exponent_jwks,
+            &ImHashMap::new(),
             &ZkLoginEnv::Test,
         ),
-        Err(FastCryptoError::InvalidInput)
-    );
+        Err(FastCryptoError::GeneralError(msg)) if msg.contains("JWK not found")
+    ));
 
     // A different modulus under the same JWK id changes the public input.
     let other_jwk: ImHashMap<JwkId, JWK> = all_jwk

@@ -244,14 +244,96 @@ pub async fn get_proof(
     Ok(get_proof_response)
 }
 
-/// Reject escaped or empty V2 seed claims before sending the JWT to the prover.
+const V2_MAX_KC_VALUE_LEN: usize = 128;
+const V2_MAX_AUD_VALUE_LEN: usize = 173;
+
+/// Reject escaped, empty, or oversized V2 seed claims before sending the JWT to the prover.
 fn validate_v2_seed_claims(jwt: &str) -> FastCryptoResult<()> {
-    // Borrowed strings require the raw JSON bytes to match the decoded value.
-    // Escapes in other claims, including the issuer, are allowed.
-    #[derive(Deserialize)]
+    use std::borrow::Cow;
+    use std::fmt;
+
+    // Track whether a JSON string key was decoded from an escape sequence.
+    // Escapes in unrelated keys (e.g. Slack's `https:\/\/...`) and values (e.g. `iss`) are allowed.
+    struct JsonKey<'a> {
+        value: Cow<'a, str>,
+        escaped: bool,
+    }
+
+    impl<'de: 'a, 'a> Deserialize<'de> for JsonKey<'a> {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct KeyVisitor;
+            impl<'de> serde::de::Visitor<'de> for KeyVisitor {
+                type Value = JsonKey<'de>;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a JSON string key")
+                }
+                fn visit_borrowed_str<E: serde::de::Error>(
+                    self,
+                    v: &'de str,
+                ) -> Result<Self::Value, E> {
+                    Ok(JsonKey {
+                        value: Cow::Borrowed(v),
+                        escaped: false,
+                    })
+                }
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                    Ok(JsonKey {
+                        value: Cow::Owned(v.to_owned()),
+                        escaped: true,
+                    })
+                }
+            }
+            deserializer.deserialize_str(KeyVisitor)
+        }
+    }
+
+    // Borrowed `&'a str` values require the raw JSON bytes to match the decoded value.
     struct SeedClaims<'a> {
         sub: &'a str,
         aud: &'a str,
+    }
+
+    impl<'de: 'a, 'a> Deserialize<'de> for SeedClaims<'a> {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct ClaimsVisitor;
+            impl<'de> serde::de::Visitor<'de> for ClaimsVisitor {
+                type Value = SeedClaims<'de>;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a JWT payload object")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut sub: Option<&'de str> = None;
+                    let mut aud: Option<&'de str> = None;
+                    while let Some(key) = map.next_key::<JsonKey<'de>>()? {
+                        match key.value.as_ref() {
+                            "sub" => {
+                                if key.escaped || sub.is_some() {
+                                    return Err(serde::de::Error::custom("invalid sub key"));
+                                }
+                                sub = Some(map.next_value::<&'de str>()?);
+                            }
+                            "aud" => {
+                                if key.escaped || aud.is_some() {
+                                    return Err(serde::de::Error::custom("invalid aud key"));
+                                }
+                                aud = Some(map.next_value::<&'de str>()?);
+                            }
+                            _ => {
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            }
+                        }
+                    }
+                    Ok(SeedClaims {
+                        sub: sub.ok_or_else(|| serde::de::Error::missing_field("sub"))?,
+                        aud: aud.ok_or_else(|| serde::de::Error::missing_field("aud"))?,
+                    })
+                }
+            }
+            deserializer.deserialize_map(ClaimsVisitor)
+        }
     }
 
     let mut parts = jwt.split('.');
@@ -267,7 +349,11 @@ fn validate_v2_seed_claims(jwt: &str) -> FastCryptoResult<()> {
     }
     let claims: SeedClaims =
         serde_json::from_slice(&payload).map_err(|_| FastCryptoError::InvalidInput)?;
-    if claims.sub.is_empty() || claims.aud.is_empty() {
+    if claims.sub.is_empty()
+        || claims.sub.len() > V2_MAX_KC_VALUE_LEN
+        || claims.aud.is_empty()
+        || claims.aud.len() > V2_MAX_AUD_VALUE_LEN
+    {
         return Err(FastCryptoError::InvalidInput);
     }
     Ok(())
@@ -379,14 +465,30 @@ mod tests {
             validate_v2_seed_claims(&format!("header.{encoded}.signature"))
         };
         assert!(validate(r#"{"sub":"user/1","aud":"app","iss":"https:\/\/issuer"}"#).is_ok());
+        // Escapes in unrelated keys (like Slack's custom claims) are allowed.
+        assert!(validate(
+            r#"{"https:\/\/slack.com\/team_id":"T1","sub":"user","aud":"app"}"#
+        )
+        .is_ok());
+        // Exact circuit length limits for sub (128) and aud (173) are accepted.
+        let max_sub = "s".repeat(V2_MAX_KC_VALUE_LEN);
+        let max_aud = "a".repeat(V2_MAX_AUD_VALUE_LEN);
+        assert!(validate(&format!(r#"{{"sub":"{max_sub}","aud":"{max_aud}"}}"#)).is_ok());
+
         for payload in [
             r#"{"sub":"user\/1","aud":"app"}"#,
             r#"{"sub":"user","aud":"\u0041pp"}"#,
+            r#"{"\u0073ub":"user","aud":"app"}"#,
+            r#"{"sub":"user","\u0061ud":"app"}"#,
+            r#" {"sub":"user","aud":"app"}"#,
             r#"{"sub":"","aud":"app"}"#,
             r#"{"sub":"user","aud":""}"#,
             r#"{"sub":"user","aud":["app"]}"#,
             r#"{"sub":"user","sub":"other","aud":"app"}"#,
+            r#"{"sub":"user","aud":"app","aud":"other"}"#,
             r#"["user","app"]"#,
+            &format!(r#"{{"sub":"{max_sub}x","aud":"app"}}"#),
+            &format!(r#"{{"sub":"user","aud":"{max_aud}x"}}"#),
         ] {
             assert_eq!(
                 validate(payload),
