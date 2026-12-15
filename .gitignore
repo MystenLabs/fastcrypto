@@ -9,3 +9,8 @@ fastcrypto-derive/Cargo.lock
 .DS_Store
 
 .idea
+
+# Agent configuration: shared skills are committed, personal settings are not.
+**/.claude/*
+!**/.claude/skills/
+**/CLAUDE.local.md
