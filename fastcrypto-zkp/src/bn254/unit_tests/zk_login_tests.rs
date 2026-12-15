@@ -28,6 +28,7 @@ use fastcrypto::ed25519::Ed25519KeyPair;
 use fastcrypto::encoding::{Encoding, Hex};
 use fastcrypto::error::FastCryptoError;
 use fastcrypto::jwt_utils::{parse_and_validate_jwt, JWTHeader};
+use fastcrypto::rsa::{Base64UrlUnpadded, Encoding as _};
 use fastcrypto::traits::KeyPair;
 use imbl::hashmap::HashMap as ImHashMap;
 use num_bigint::BigUint;
@@ -241,6 +242,45 @@ fn test_decode_base64() {
         decode_base64_url("yJhdWQiOiJkMzFpY3FsNmw4eHpwYTdlZjMxenR4eXNzNDZvY2siLC", &3).unwrap_err(),
         FastCryptoError::GeneralError("Invalid first_char_offset".to_string())
     );
+}
+
+#[test]
+fn test_decode_base64_long_input() {
+    // The length of the base64 string is not bounded, and lengths of 254, 255 or 256 (mod 256) used to
+    // overflow a u8 and panic when overflow checks are enabled.
+    let text = "0123456789abcdefghijklmnopqrstuvwxyz".repeat(20);
+    let encoded = Base64UrlUnpadded::encode_string(text.as_bytes());
+
+    // `len` base64 chars starting at char `i` of a group of 4 decode to the bytes from `i` up to the
+    // end of the last complete group.
+    for (i, len) in [(0u8, 256), (0, 512), (1, 255), (2, 254)] {
+        let s = &encoded[i as usize..i as usize + len];
+        assert_eq!(
+            decode_base64_url(s, &i).unwrap(),
+            text[i as usize..(i as usize + len) * 3 / 4]
+        );
+    }
+
+    // The last char is in the middle of a group, so this is an error and not a panic.
+    assert_eq!(
+        decode_base64_url(&encoded[2..257], &2).unwrap_err(),
+        FastCryptoError::GeneralError("Invalid last_char_offset".to_string())
+    );
+
+    // Same through the public parsing path: the claim is not valid JSON, so an error is returned.
+    for (i, len) in [(0u8, 256), (0, 512), (1, 255), (2, 254)] {
+        assert_eq!(
+            JWTDetails::new(
+                "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6IjEifQ",
+                &Claim {
+                    value: encoded[i as usize..i as usize + len].to_string(),
+                    index_mod_4: i
+                }
+            )
+            .unwrap_err(),
+            FastCryptoError::GeneralError("Invalid extended claim".to_string())
+        );
+    }
 }
 
 #[test]
@@ -614,6 +654,7 @@ fn test_all_inputs_hash() {
 }
 
 #[tokio::test]
+#[ignore = "prover-dev-v2.mystenlabs.com is unreachable"]
 async fn test_verify_zk_login() {
     let input = ZkLoginInputs::from_json("{\"proofPoints\":{\"a\":[\"7566241567720780416751598994698310678767195459947224622023785587667176814058\",\"18104499930818305143361187733659014043953751050617136254447624192327280445771\",\"1\"],\"b\":[[\"11369230593957954942221175389182778816136534144714579815927653075736806430994\",\"11928003240637992017698644299021052465098754853899210401706726930513411198353\"],[\"2597127058046351054449743605218058440565462021354202666955356076272028963802\",\"3385145993275542896693643488618289924488296318344621918448585222369718288892\"],[\"1\",\"0\"]],\"c\":[\"395141536511114303768253959602639884294254888080713473665269769443249414257\",\"21430657725804540809568084344756144327539843580919730138594118365564728808275\",\"1\"]},\"issBase64Details\":{\"value\":\"yJpc3MiOiJodHRwczovL2FjY291bnRzLmdvb2dsZS5jb20iLC\",\"indexMod4\":1},\"headerBase64\":\"eyJhbGciOiJSUzI1NiIsImtpZCI6ImM5YWZkYTM2ODJlYmYwOWViMzA1NWMxYzRiZDM5Yjc1MWZiZjgxOTUiLCJ0eXAiOiJKV1QifQ\"}", "4959624758616676340947699768172740454110375485415332267384397278368360470616").unwrap();
     let invalid_proof_input = ZkLoginInputs::from_json("{\"proofPoints\":{\"a\":[\"1\",\"18104499930818305143361187733659014043953751050617136254447624192327280445771\",\"1\"],\"b\":[[\"1\",\"11928003240637992017698644299021052465098754853899210401706726930513411198353\"],[\"2597127058046351054449743605218058440565462021354202666955356076272028963802\",\"3385145993275542896693643488618289924488296318344621918448585222369718288892\"],[\"1\",\"0\"]],\"c\":[\"395141536511114303768253959602639884294254888080713473665269769443249414257\",\"21430657725804540809568084344756144327539843580919730138594118365564728808275\",\"1\"]},\"issBase64Details\":{\"value\":\"yJpc3MiOiJodHRwczovL2FjY291bnRzLmdvb2dsZS5jb20iLC\",\"indexMod4\":1},\"headerBase64\":\"eyJhbGciOiJSUzI1NiIsImtpZCI6ImM5YWZkYTM2ODJlYmYwOWViMzA1NWMxYzRiZDM5Yjc1MWZiZjgxOTUiLCJ0eXAiOiJKV1QifQ\"}", "4959624758616676340947699768172740454110375485415332267384397278368360470616").unwrap();

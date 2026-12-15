@@ -36,7 +36,7 @@ ENDPOINTS = {
         "https://login.onepassport.onefc.com/de3ee5c1-5644-4113-922d-e8336569a462/"
         "b2c_1a_prod_signupsignin_onesuizklogin/discovery/v2.0/keys"
     ),
-    "FanTV": "https://fantv-apis.fantiger.com/v1/web3/jwks.json",
+    # "FanTV": "https://fantv-apis.fantiger.com/v1/web3/jwks.json",
     "Arden": "https://api.arden.cc/auth/jwks",
     "EveFrontier": "https://auth.evefrontier.com/.well-known/jwks.json",
     "TestEveFrontier": "https://test.auth.evefrontier.com/.well-known/jwks.json",
