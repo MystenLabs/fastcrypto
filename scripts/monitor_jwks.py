@@ -36,7 +36,7 @@ ENDPOINTS = {
         "https://login.onepassport.onefc.com/de3ee5c1-5644-4113-922d-e8336569a462/"
         "b2c_1a_prod_signupsignin_onesuizklogin/discovery/v2.0/keys"
     ),
-    "FanTV": "https://fantv-apis.fantiger.com/v1/web3/jwks.json",
+    # TODO: Re-enable FanTV alongside zk_login_e2e_tests.rs once its JWKS host resolves again.
     "Arden": "https://api.arden.cc/auth/jwks",
     "EveFrontier": "https://auth.evefrontier.com/.well-known/jwks.json",
     "TestEveFrontier": "https://test.auth.evefrontier.com/.well-known/jwks.json",
