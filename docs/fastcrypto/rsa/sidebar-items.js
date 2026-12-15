@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"struct":["Base64UrlUnpadded","RSAPublicKey","RSASignature"],"trait":["Encoding"]};
+window.SIDEBAR_ITEMS = {"constant":["MAX_RSA_MODULUS_BITS"],"struct":["Base64UrlUnpadded","RSAPublicKey","RSASignature"],"trait":["Encoding"]};
