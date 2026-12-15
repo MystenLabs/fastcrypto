@@ -466,10 +466,9 @@ mod tests {
         };
         assert!(validate(r#"{"sub":"user/1","aud":"app","iss":"https:\/\/issuer"}"#).is_ok());
         // Escapes in unrelated keys (like Slack's custom claims) are allowed.
-        assert!(validate(
-            r#"{"https:\/\/slack.com\/team_id":"T1","sub":"user","aud":"app"}"#
-        )
-        .is_ok());
+        assert!(
+            validate(r#"{"https:\/\/slack.com\/team_id":"T1","sub":"user","aud":"app"}"#).is_ok()
+        );
         // Exact circuit length limits for sub (128) and aud (173) are accepted.
         let max_sub = "s".repeat(V2_MAX_KC_VALUE_LEN);
         let max_aud = "a".repeat(V2_MAX_AUD_VALUE_LEN);

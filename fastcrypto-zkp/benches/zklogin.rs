@@ -212,8 +212,14 @@ mod zklogin_benches {
         let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
 
         // Sanity check that the fixture verifies before benchmarking.
-        verify_versioned_zk_login(&inputs, max_epoch, &eph_pubkey_hash, &map, &ZkLoginEnv::Test)
-            .unwrap();
+        verify_versioned_zk_login(
+            &inputs,
+            max_epoch,
+            &eph_pubkey_hash,
+            &map,
+            &ZkLoginEnv::Test,
+        )
+        .unwrap();
 
         c.bench_function("verify_zk_login_v2/verify", move |b| {
             b.iter(|| {
