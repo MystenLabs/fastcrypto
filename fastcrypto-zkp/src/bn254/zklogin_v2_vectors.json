@@ -6,7 +6,7 @@
         "Bytes are 0x-prefixed lowercase hex. Integers are decimal strings.",
         "ephemeralPublicKey is flagged: the Sui scheme flag byte, then the key bytes.",
         "ephPubkeyHash is Blake2b-256(ephemeralPublicKey). It equals the Sui address of the key. The /v2 prover request sends it, and the nonce hashes it.",
-        "keyClaimValue and aud are the raw JWT bytes between the quotes, with JSON escapes kept. iss is decoded.",
+        "keyClaimValue and aud are the raw JWT bytes between the quotes. zkLogin does not support a JSON escape in them: a client must reject such a value. iss is decoded.",
         "address is Blake2b-256(0x08 || len(iss) as 1 byte || iss || addressSeedSha256), with the decoded iss.",
         "login: jwt is signed with an insecure dev RSA key, not the issuer's key. jwk is its public key, with n and e in unpadded base64url.",
         "login: a client (TS SDK) reads inputs and must produce expected.ephPubkeyHash, expected.nonce, expected.addressSeedSha256, and expected.address.",
@@ -145,36 +145,6 @@
             "expected": {
                 "addressSeedSha256": "0xc92e49dd1e7ccada74132d02c40f75f0571e71b689c4953c7ef533aa4e959b0d",
                 "address": "0xf325535aff88e7123372a7f35cad2273192d379b08a77b840af9e63c12dde78c"
-            }
-        },
-        {
-            "name": "escaped slash: the seed uses the raw bytes \\/, not the decoded /",
-            "optional": true,
-            "inputs": {
-                "salt": "283089722053851751073973683904920435104",
-                "keyClaimName": "sub",
-                "keyClaimValue": "user\\/1",
-                "aud": "25769832374-famecqrhe2gkebt5fvqms2263046lj96.apps.googleusercontent.com",
-                "iss": "https://accounts.google.com"
-            },
-            "expected": {
-                "addressSeedSha256": "0xb3612865006a8b391cca21b1d0fa7cf441d86af858408a24d49de001da0df04d",
-                "address": "0x86753f23484161df4bb2b29fa3a6b717e3b212f71070e4a9344a9a1715817bbd"
-            }
-        },
-        {
-            "name": "escaped unicode: the seed uses the raw bytes \\u0041, not the decoded A",
-            "optional": true,
-            "inputs": {
-                "salt": "283089722053851751073973683904920435104",
-                "keyClaimName": "sub",
-                "keyClaimValue": "\\u0041bc",
-                "aud": "25769832374-famecqrhe2gkebt5fvqms2263046lj96.apps.googleusercontent.com",
-                "iss": "https://accounts.google.com"
-            },
-            "expected": {
-                "addressSeedSha256": "0x442f72d4a83082b59648dbd2abc6f1d1eba78ecb1bcb9114ceace6481a61e138",
-                "address": "0xdf46ebeb1c25cd9663b05d689d8942e6a8657915244678cb6df9d2b63485cc0e"
             }
         }
     ],

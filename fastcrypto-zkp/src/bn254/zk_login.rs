@@ -453,6 +453,19 @@ impl JWK {
             FastCryptoError::GeneralError("Invalid Base64 encoded jwk modulus".to_string())
         })
     }
+
+    /// Decode a canonical RSA modulus with a V2 bit length of 2048–8192 in 32-bit steps.
+    pub(super) fn decode_modulus_v2(&self) -> FastCryptoResult<Vec<u8>> {
+        let modulus = self.decode_modulus()?;
+        let max_len = usize::from(CircuitVersion::V2.config().max_rsa_bits / 8);
+        if !(256..=max_len).contains(&modulus.len())
+            || !modulus.len().is_multiple_of(4)
+            || modulus[0] & 0x80 == 0
+        {
+            return Err(FastCryptoError::InvalidInput);
+        }
+        Ok(modulus)
+    }
 }
 
 /// Trim trailing '=' so that it is considered a valid base64 url encoding string by base64ct library.
@@ -673,7 +686,8 @@ impl ZkLoginInputs {
 pub struct ZkLoginInputsV2 {
     /// A 128-byte compressed proof, represented in JSON as "0x" followed by 256 hex characters.
     #[schemars(with = "String")]
-    compressed_proof: ZkLoginProofV2,
+    #[serde(rename = "compressedProof")]
+    proof: ZkLoginProofV2,
     ext_iss_ascii: String,
     /// The decoded JWT header (JSON text). The circuit hashes its base64url form.
     header_json: String,
@@ -687,7 +701,7 @@ impl ZkLoginInputsV2 {
     /// Borrow the proof after the subgroup check.
     /// G1 has cofactor 1. Thus, only the G2 point `b` needs the check.
     pub(super) fn get_proof(&self) -> FastCryptoResult<&Proof<Bn254>> {
-        let proof = &self.compressed_proof.0;
+        let proof = &self.proof.0;
         if !proof.b.is_in_correct_subgroup_assuming_on_curve() {
             return Err(FastCryptoError::InvalidInput);
         }
@@ -712,22 +726,19 @@ impl ZkLoginInputsV2 {
     /// Check the issuer and header against the circuit limits, then extract the issuer and key ID.
     pub(super) fn parse_iss_and_kid(&self) -> Result<(String, String), FastCryptoError> {
         let config = CircuitVersion::V2.config();
-        if self.ext_iss_ascii.is_empty()
-            || self.ext_iss_ascii.len() > usize::from(config.max_iss_len)
-            || !self.ext_iss_ascii.is_ascii()
-        {
-            return Err(FastCryptoError::InvalidInput);
-        }
         let header_base64_len = Base64UrlUnpadded::encoded_len(self.header_json.as_bytes());
         if header_base64_len > usize::from(config.max_header_len_b64) {
             return Err(FastCryptoError::GeneralError("Header too long".to_string()));
+        }
+        // Serde also accepts positional arrays for structs. A JWT header must be an object.
+        if !self.header_json.trim_start().starts_with('{') {
+            return Err(FastCryptoError::InvalidInput);
         }
         let iss = parse_v2_ext_iss(&self.ext_iss_ascii)?;
         let kid = JWTHeader::from_json(self.header_json.as_bytes())?.kid;
         Ok((iss, kid))
     }
 
-    /// Mirrors [`encodePublicInputsTranscript`](https://github.com/MystenLabs/zklogin-circuits/blob/acbb9adad9e167dccc7e7d512d1d915e4acb1a61/src/v2/sha256Transcripts.ts#L126-L146).
     /// Append the 32-byte key commitment, 32-byte address seed, and big-endian epoch.
     /// Prefix the issuer and unpadded base64url header with their original lengths
     /// as big-endian u16s, then right-pad each field to its circuit width.
@@ -755,7 +766,7 @@ impl ZkLoginInputsV2 {
         )?;
         append_length_prefixed_padded_bytes(
             &mut transcript,
-            // The circuit hashes the header as unpadded base64url.
+            // RFC 7515 §§2 and 7.1 require unpadded base64url for the protected header.
             Base64UrlUnpadded::encode_string(self.header_json.as_bytes()).as_bytes(),
             usize::from(config.max_header_len_b64),
         )?;
@@ -876,6 +887,9 @@ fn verify_extended_claim(
 /// The slice must hold exactly one member with the literal key `"iss"` and a string value,
 /// and end in `,` or `}`.
 fn parse_v2_ext_iss(ext_iss: &str) -> Result<String, FastCryptoError> {
+    if ext_iss.len() > usize::from(CircuitVersion::V2.config().max_iss_len) || !ext_iss.is_ascii() {
+        return Err(FastCryptoError::InvalidInput);
+    }
     // `deny_unknown_fields` rejects other members. Serde also rejects a repeated `iss`.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]

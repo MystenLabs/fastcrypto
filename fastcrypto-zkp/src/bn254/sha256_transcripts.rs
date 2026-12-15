@@ -6,16 +6,12 @@ use fastcrypto::hash::{HashFunction, Sha256};
 
 /// Append a big-endian integer as exactly `width` bytes.
 ///
-/// Strip leading zeros, reject values that exceed `width`, then left-pad with zeros.
+/// Reject values that exceed `width` and left-pad shorter values with zeros.
 pub(super) fn append_fixed_width_be(
     output: &mut Vec<u8>,
     value: &[u8],
     width: usize,
 ) -> FastCryptoResult<()> {
-    let value = value
-        .iter()
-        .position(|byte| *byte != 0)
-        .map_or(&[][..], |first_nonzero| &value[first_nonzero..]);
     let padding_len = width
         .checked_sub(value.len())
         .ok_or(FastCryptoError::InvalidInput)?;

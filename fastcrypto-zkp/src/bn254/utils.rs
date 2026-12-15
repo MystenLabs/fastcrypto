@@ -244,6 +244,35 @@ pub async fn get_proof(
     Ok(get_proof_response)
 }
 
+/// Reject escaped or empty V2 seed claims before sending the JWT to the prover.
+fn validate_v2_seed_claims(jwt: &str) -> FastCryptoResult<()> {
+    // Borrowed strings require the raw JSON bytes to match the decoded value.
+    // Escapes in other claims, including the issuer, are allowed.
+    #[derive(Deserialize)]
+    struct SeedClaims<'a> {
+        sub: &'a str,
+        aud: &'a str,
+    }
+
+    let mut parts = jwt.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(FastCryptoError::InvalidInput);
+    };
+    let payload =
+        Base64UrlUnpadded::decode_vec(payload).map_err(|_| FastCryptoError::InvalidInput)?;
+    if !payload.starts_with(b"{") {
+        return Err(FastCryptoError::InvalidInput);
+    }
+    let claims: SeedClaims =
+        serde_json::from_slice(&payload).map_err(|_| FastCryptoError::InvalidInput)?;
+    if claims.sub.is_empty() || claims.aud.is_empty() {
+        return Err(FastCryptoError::InvalidInput);
+    }
+    Ok(())
+}
+
 /// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
 ///
 /// Pass the same ephemeral public key hash, epoch, and randomness used for [`get_nonce_v2`].
@@ -260,6 +289,7 @@ pub async fn get_proof_v2(
     salt: &[u8; 16],
     prover_url: &str,
 ) -> FastCryptoResult<VersionedZkLoginInputs> {
+    validate_v2_seed_claims(jwt_token)?;
     let response = client
         .post(prover_url)
         .json(&json!({
@@ -336,4 +366,33 @@ pub async fn get_test_issuer_jwt_token(
 pub struct TestIssuerJWTResponse {
     /// JWT token string.
     pub jwt: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_v2_seed_claims() {
+        let validate = |payload: &str| {
+            let encoded = Base64UrlUnpadded::encode_string(payload.as_bytes());
+            validate_v2_seed_claims(&format!("header.{encoded}.signature"))
+        };
+        assert!(validate(r#"{"sub":"user/1","aud":"app","iss":"https:\/\/issuer"}"#).is_ok());
+        for payload in [
+            r#"{"sub":"user\/1","aud":"app"}"#,
+            r#"{"sub":"user","aud":"\u0041pp"}"#,
+            r#"{"sub":"","aud":"app"}"#,
+            r#"{"sub":"user","aud":""}"#,
+            r#"{"sub":"user","aud":["app"]}"#,
+            r#"{"sub":"user","sub":"other","aud":"app"}"#,
+            r#"["user","app"]"#,
+        ] {
+            assert_eq!(
+                validate(payload),
+                Err(FastCryptoError::InvalidInput),
+                "{payload}"
+            );
+        }
+    }
 }

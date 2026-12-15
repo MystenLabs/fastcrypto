@@ -607,9 +607,8 @@ fn test_verify_zk_login_id_and_iss() {
 
 #[test]
 fn test_v2_public_inputs_hash_matches_circuit_fixture() {
-    // https://github.com/MystenLabs/zklogin-circuits/blob/acbb9adad9e167dccc7e7d512d1d915e4acb1a61/test/v2/circuits/sha256-transcripts.circom.test.js#L244-L323
     let input = ZkLoginInputsV2 {
-        compressed_proof: super::ZkLoginProofV2(Default::default()),
+        proof: super::ZkLoginProofV2(Default::default()),
         ext_iss_ascii: "\"iss\":\"https://issuer.example\",".to_string(),
         // The fixture hashes "eyJhbGciOiJSUzI1NiIsImtpZCI6ImJlbmNobWFyay1rZXkiLCJ0eXAiOiJKV1QifQ".
         header_json: r#"{"alg":"RS256","kid":"benchmark-key","typ":"JWT"}"#.to_string(),
@@ -660,6 +659,7 @@ fn test_parse_v2_ext_iss() {
     }
     // V2 rejects each of these. It accepts only one member, named `iss`.
     for ext_iss in [
+        r#""iss":"é","#,
         r#""iss":"A""#,
         r#""\u0069ss":"A","#,
         r#""iss":"A","iss":"B","#,
@@ -701,7 +701,7 @@ fn test_v2_inputs_use_extended_issuer_wire_format() {
 
     let bytes = bcs::to_bytes(&input).unwrap();
     let expected = bcs::to_bytes(&(
-        &input.compressed_proof,
+        &input.proof,
         &input.ext_iss_ascii,
         &input.header_json,
         input.address_seed_sha256,
@@ -749,23 +749,33 @@ async fn test_verify_zk_login() {
             alg: "RS256".to_string(),},
     );
 
-    let res = verify_zk_login_v1(
-        &input,
-        10000,
-        &eph_pubkey_bytes,
-        &all_jwk,
-        &ZkLoginEnv::Test,
-    );
-    assert!(res.is_ok());
+    let bytes = bcs::to_bytes(&input).unwrap();
+    let expected = bcs::to_bytes(&(
+        &input.proof_points,
+        &input.iss_base64_details,
+        &input.header_base64,
+        &input.address_seed,
+    ))
+    .unwrap();
+    assert_eq!(bytes, expected);
+    assert!(bcs::from_bytes::<ZkLoginInputs>(&bytes[..bytes.len() - 1]).is_err());
+    let mut decoded: ZkLoginInputs = bcs::from_bytes(&bytes).unwrap();
+    decoded.init().unwrap();
+    assert_eq!(decoded.jwt_details, input.jwt_details);
 
-    let invalid_res = verify_zk_login_v1(
+    let env = ZkLoginEnv::Test;
+    verify_zk_login_v1(&decoded, 10000, &eph_pubkey_bytes, &all_jwk, &env).unwrap();
+    assert!(verify_zk_login_v1(
         &invalid_proof_input,
         10000,
         &eph_pubkey_bytes,
         &all_jwk,
-        &ZkLoginEnv::Test,
-    );
-    assert!(invalid_res.is_err());
+        &env
+    )
+    .is_err());
+    assert!(verify_zk_login_v1(&input, 10001, &eph_pubkey_bytes, &all_jwk, &env).is_err());
+    eph_pubkey_bytes[1] ^= 1;
+    assert!(verify_zk_login_v1(&input, 10000, &eph_pubkey_bytes, &all_jwk, &env).is_err());
 }
 
 #[test]
@@ -806,7 +816,7 @@ const DEV_V2_PROVER_RESPONSE: &str = r##"{"compressedProof":"0xc3cf67e9888ac68d3
 #[test]
 fn test_v2_proof_points_wire_formats() {
     let input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
-    let proof = &input.compressed_proof;
+    let proof = &input.proof;
 
     // The compressed form is fixed. A change here breaks the V2 wire format.
     // Each coordinate is little-endian. The top bit is set if y is the larger of y and -y.
@@ -834,14 +844,14 @@ fn test_v2_proof_points_wire_formats() {
         + 32;
     assert_eq!(bytes.len(), expected_len);
     let decoded: ZkLoginInputsV2 = bcs::from_bytes(&bytes).unwrap();
-    assert_eq!(&decoded.compressed_proof, proof);
+    assert_eq!(&decoded.proof, proof);
     assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
 }
 
 #[test]
 fn test_v2_compressed_proof_rejects_bad_encodings() {
     let input: ZkLoginInputsV2 = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
-    let good = input.compressed_proof.to_bytes();
+    let good = input.proof.to_bytes();
     assert!(ZkLoginProofV2::from_bytes(&good).is_ok());
 
     // The x coordinate of `a` is not less than the field modulus.
@@ -859,7 +869,7 @@ fn test_v2_compressed_proof_rejects_bad_encodings() {
     assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
 
     // BCS accepts exactly 128 bytes.
-    let bytes = bcs::to_bytes(&input.compressed_proof).unwrap();
+    let bytes = bcs::to_bytes(&input.proof).unwrap();
     assert_eq!(bytes, good);
     assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes).is_ok());
     assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes[..ZkLoginProofV2::BYTE_LENGTH - 1]).is_err());
@@ -885,13 +895,12 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
     assert!(b.is_on_curve() && !b.is_in_correct_subgroup_assuming_on_curve());
 
     // Decoding accepts the point. The subgroup check rejects it.
-    let mut bytes = input.compressed_proof.to_bytes();
+    let mut bytes = input.proof.to_bytes();
     b.serialize_compressed(&mut bytes[32..96]).unwrap();
-    input.compressed_proof = ZkLoginProofV2::from_bytes(&bytes).unwrap();
+    input.proof = ZkLoginProofV2::from_bytes(&bytes).unwrap();
     assert!(input.get_proof().is_err());
 }
 
-/// Copied from [the shared v2 vectors](https://github.com/MystenLabs/zklogin-circuits/blob/acbb9adad9e167dccc7e7d512d1d915e4acb1a61/test/vectors/v2.json).
 const V2_VECTORS: &str = include_str!("../zklogin_v2_vectors.json");
 
 #[test]
@@ -1048,7 +1057,34 @@ fn test_v2_header_checks() {
 
     // The header must be JSON with alg RS256.
     assert!(parse("not json").is_err());
+    assert!(parse(r#"["RS256","k",null]"#).is_err());
+    assert!(parse(r#"  {"alg":"RS256","kid":"k"}"#).is_ok());
     assert!(parse(r#"{"alg":"ES256","kid":"k"}"#).is_err());
+}
+
+#[test]
+fn test_v2_modulus_encoding() {
+    let mut jwk = JWK {
+        kty: "RSA".into(),
+        e: "AQAB".into(),
+        alg: "RS256".into(),
+        n: String::new(),
+    };
+    for len in [256, 260, 1024] {
+        let modulus = vec![0xff; len];
+        jwk.n = Base64UrlUnpadded::encode_string(&modulus);
+        assert_eq!(jwk.decode_modulus_v2().unwrap(), modulus);
+    }
+    for len in [0, 252, 257, 1028] {
+        jwk.n = Base64UrlUnpadded::encode_string(&vec![0xff; len]);
+        assert_eq!(jwk.decode_modulus_v2(), Err(FastCryptoError::InvalidInput));
+    }
+    for first in [0, 0x7f] {
+        let mut modulus = [0xff; 256];
+        modulus[0] = first;
+        jwk.n = Base64UrlUnpadded::encode_string(&modulus);
+        assert_eq!(jwk.decode_modulus_v2(), Err(FastCryptoError::InvalidInput));
+    }
 }
 
 #[test]
@@ -1092,9 +1128,8 @@ fn test_verify_dev_v2_prover_response_with_2048_bit_key() {
         BigUint::from_bytes_be(&jwk.decode_modulus().unwrap()).bits(),
         2048
     );
-    let all_jwk = [(JwkId::new(iss.to_string(), kid.to_string()), jwk)]
-        .into_iter()
-        .collect();
+    let id = JwkId::new(iss.to_string(), kid.to_string());
+    let mut all_jwk: ImHashMap<_, _> = [(id.clone(), jwk)].into_iter().collect();
 
     let inputs =
         VersionedZkLoginInputs::V2(serde_json::from_value(fixture["response"].clone()).unwrap());
@@ -1114,6 +1149,22 @@ fn test_verify_dev_v2_prover_response_with_2048_bit_key() {
         &ZkLoginEnv::Test,
     )
     .unwrap();
+
+    // Leading zeros would otherwise produce the same padded transcript and verify.
+    let jwk = all_jwk.get_mut(&id).unwrap();
+    let mut padded = vec![0; 4];
+    padded.extend(jwk.decode_modulus().unwrap());
+    jwk.n = Base64UrlUnpadded::encode_string(&padded);
+    assert_eq!(
+        verify_versioned_zk_login(
+            &inputs,
+            fixture["maxEpoch"].as_u64().unwrap(),
+            &eph_pubkey_hash,
+            &all_jwk,
+            &ZkLoginEnv::Test,
+        ),
+        Err(FastCryptoError::InvalidInput)
+    );
 }
 
 /// Modulus of the jwt-tester key `sui-key-id-8192`.

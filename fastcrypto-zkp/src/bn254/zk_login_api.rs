@@ -316,8 +316,7 @@ fn global_pvk() -> PreparedVerifyingKey<Bn254> {
     PreparedVerifyingKey::from(vk)
 }
 
-/// Load the insecure/test V2 verifying key from:
-/// https://github.com/MystenLabs/zklogin-circuits/blob/0702bf6dfd459ec301260f3920924d0de1950dd9/artifacts/dev/zkLogin.vkey
+/// Load the V2 development verifying key from `zkLogin.vkey` at `0702bf6`.
 fn insecure_pvk_v2() -> PreparedVerifyingKey<Bn254> {
     // Convert the Circom G1/G2/GT to arkworks G1/G2/GT
     let vk_alpha_1 = g1_affine_from_str_projective(&vec![
@@ -496,10 +495,10 @@ pub fn verify_versioned_zk_login(
             let jwk = find_jwk(all_jwk, &iss, &kid)?;
             jwk.validate()?;
 
-            let proof = inputs_v2.get_proof()?;
-            let modulus = jwk.decode_modulus()?;
+            let modulus = jwk.decode_modulus_v2()?;
             let all_inputs_hash =
                 inputs_v2.calculate_all_inputs_hash(eph_pubkey_hash, &modulus, max_epoch)?;
+            let proof = inputs_v2.get_proof()?;
 
             match verify_zk_login_proof_with_fixed_vk(
                 env,
