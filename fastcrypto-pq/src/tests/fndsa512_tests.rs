@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
+use std::sync::Arc;
+use std::thread;
 
 use once_cell::sync::Lazy;
 use proptest::prelude::*;
@@ -32,9 +34,10 @@ use fn_dsa_sign::{SigningKey as _, SigningKey512};
 use fn_dsa_vrfy::{VerifyingKey as _, VerifyingKey512};
 
 use crate::fndsa512::{
-    FNDSA512KeyPair, FNDSA512PrivateKey, FNDSA512PublicKey, FNDSA512PublicKeyAsBytes,
-    FNDSA512Signature, FNDSA512SignatureAsBytes, FNDSA512_DST, FNDSA512_KEYPAIR_LENGTH,
-    FNDSA512_PRIVATE_KEY_LENGTH, FNDSA512_PUBLIC_KEY_LENGTH, FNDSA512_SIGNATURE_LENGTH,
+    FNDSA512KeyPair, FNDSA512PooledSigner, FNDSA512PrivateKey, FNDSA512PublicKey,
+    FNDSA512PublicKeyAsBytes, FNDSA512Signature, FNDSA512SignatureAsBytes, FNDSA512_DST,
+    FNDSA512_KEYPAIR_LENGTH, FNDSA512_PRIVATE_KEY_LENGTH, FNDSA512_PUBLIC_KEY_LENGTH,
+    FNDSA512_SIGNATURE_LENGTH,
 };
 
 //
@@ -143,17 +146,20 @@ impl AllowedRng for SeedRng<'_> {}
 /// Signs with a fixed seed, which makes signing deterministic. [Signer::sign] makes the same call with
 /// the randomness of the operating system.
 fn sign_seeded(sk: &[u8], msg: &[u8], seed: &[u8]) -> [u8; SIG_LENGTH] {
+    sign_seeded_with(&mut SigningKey512::decode(sk).unwrap(), msg, seed)
+}
+
+/// [sign_seeded] with a decoded key.
+fn sign_seeded_with(key: &mut SigningKey512, msg: &[u8], seed: &[u8]) -> [u8; SIG_LENGTH] {
     let mut sig = [0; SIG_LENGTH];
-    SigningKey512::decode(sk)
-        .unwrap()
-        .sign(
-            &mut SeedRng(seed),
-            &DomainContext(FNDSA512_DST),
-            &HASH_ID_RAW,
-            msg,
-            &mut sig,
-        )
-        .unwrap();
+    key.sign(
+        &mut SeedRng(seed),
+        &DomainContext(FNDSA512_DST),
+        &HASH_ID_RAW,
+        msg,
+        &mut sig,
+    )
+    .unwrap();
     sig
 }
 
@@ -432,6 +438,11 @@ fn debug_output_is_redacted_for_secrets() {
         format!("{keypair:?}"),
         format!("FNDSA512KeyPair {{ public: {public}, private: {elided} }}")
     );
+    let signer = FNDSA512PooledSigner::from(keypair.copy());
+    signer.sign(MSG);
+    let elided_signer = "<elided secret for FNDSA512PooledSigner>";
+    assert_eq!(format!("{signer:?}"), elided_signer);
+    assert_eq!(format!("{signer}"), elided_signer);
     let private = keypair.private();
     assert_eq!(format!("{private:?}"), elided);
     assert_eq!(format!("{private}"), elided);
@@ -636,6 +647,81 @@ fn signing_is_hedged() {
         assert_eq!(keypair.public().verify(msg, &first), Ok(()));
         assert_eq!(keypair.public().verify(msg, &second), Ok(()));
     }
+}
+
+/// Signing leaves data in the buffers of a decoded key. The next signature must not depend on it, also
+/// when signing starts over, as some of the vectors make it do.
+#[test]
+fn decoded_keys_can_be_used_again() {
+    for case in C_CASES.iter() {
+        let mut key = SigningKey512::decode(&case.sk).unwrap();
+        for i in 0..10 {
+            let msg = vec![i; i as usize * 17];
+            assert_eq!(
+                sign_seeded_with(&mut key, &msg, &[i; 40]),
+                sign_seeded(&case.sk, &msg, &[i; 40])
+            );
+            assert_eq!(
+                sign_seeded_with(&mut key, &case.msg, &case.sign_seed)[..],
+                case.sig,
+                "{}",
+                case.name
+            );
+        }
+    }
+}
+
+#[test]
+fn pooled_signer_uses_decoded_keys_again() {
+    let signer = FNDSA512PooledSigner::from(keypair(0));
+    assert_eq!(signer.public(), keypair(0).public());
+    let first = signer.sign(MSG);
+    let second = signer.sign(MSG);
+    assert_ne!(first, second);
+    for signature in [first, second] {
+        assert_eq!(signer.public().verify(MSG, &signature), Ok(()));
+    }
+    assert_eq!(signer.pool.lock().unwrap().len(), 1);
+}
+
+/// Threads can share a signer, as they do in a validator.
+#[test]
+fn pooled_signer_can_be_shared() {
+    const THREADS: usize = 4;
+    let pooled = Arc::new(FNDSA512PooledSigner::from(keypair(0)));
+    let signer: Arc<dyn Signer<FNDSA512Signature> + Send + Sync> = pooled.clone();
+    thread::scope(|scope| {
+        for i in 0..THREADS {
+            let signer = signer.clone();
+            scope.spawn(move || {
+                for j in 0..20 {
+                    let msg = [i as u8, j];
+                    assert_eq!(keypair(0).public().verify(&msg, &signer.sign(&msg)), Ok(()));
+                }
+            });
+        }
+    });
+    let decoded = pooled.pool.lock().unwrap().len();
+    assert!((1..=THREADS).contains(&decoded));
+}
+
+/// A short message can be signed while a long one is. If one waited for the other, they would use the
+/// same decoded key.
+#[test]
+fn pooled_signatures_do_not_wait_for_each_other() {
+    let signer = FNDSA512PooledSigner::from(keypair(0));
+    let long = vec![0; 1 << 22];
+    // The scheduler may run one thread after the other, so this tries again until they overlap.
+    let overlapped = (0..5).any(|_| {
+        thread::scope(|scope| {
+            let signing = scope.spawn(|| signer.sign(&long));
+            while !signing.is_finished() {
+                signer.sign(MSG);
+            }
+        });
+        signer.pool.lock().unwrap().len() == 2
+    });
+    assert!(overlapped);
 }
 
 #[test]
