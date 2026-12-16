@@ -18,20 +18,29 @@
 <a href=#18 id=18 data-nosnippet>18</a>//! Currently implements ML-DSA-65 and, behind the `mldsa44` feature, ML-DSA-44 (FIPS 204). The
 <a href=#19 id=19 data-nosnippet>19</a>//! exact mldsa-native pin and its update procedure are documented in the wrapper crate's
 <a href=#20 id=20 data-nosnippet>20</a>//! PROVENANCE.md.
-<a href=#21 id=21 data-nosnippet>21</a>
-<a href=#22 id=22 data-nosnippet>22</a></span><span class="comment">// Each scheme is a self-contained module directory; a new scheme is a sibling directory plus
-<a href=#23 id=23 data-nosnippet>23</a>// one line here, and its tests in src/tests/&lt;scheme&gt;_tests.rs.
-<a href=#24 id=24 data-nosnippet>24</a></span><span class="attr">#[cfg(feature = <span class="string">"mldsa44"</span>)]
-<a href=#25 id=25 data-nosnippet>25</a></span><span class="kw">pub mod </span>mldsa44;
-<a href=#26 id=26 data-nosnippet>26</a><span class="kw">pub mod </span>mldsa65;
-<a href=#27 id=27 data-nosnippet>27</a><span class="kw">pub mod </span>slip10;
-<a href=#28 id=28 data-nosnippet>28</a><span class="kw">pub mod </span>sphincs;
-<a href=#29 id=29 data-nosnippet>29</a>
-<a href=#30 id=30 data-nosnippet>30</a><span class="attr">#[cfg(all(test, feature = <span class="string">"mldsa44"</span>))]
-<a href=#31 id=31 data-nosnippet>31</a>#[path = <span class="string">"tests/mldsa44_tests.rs"</span>]
-<a href=#32 id=32 data-nosnippet>32</a></span><span class="kw">pub mod </span>mldsa44_tests;
-<a href=#33 id=33 data-nosnippet>33</a>
-<a href=#34 id=34 data-nosnippet>34</a><span class="attr">#[cfg(test)]
-<a href=#35 id=35 data-nosnippet>35</a>#[path = <span class="string">"tests/mldsa65_tests.rs"</span>]
-<a href=#36 id=36 data-nosnippet>36</a></span><span class="kw">pub mod </span>mldsa65_tests;
+<a href=#21 id=21 data-nosnippet>21</a>//!
+<a href=#22 id=22 data-nosnippet>22</a>//! Behind the `fndsa512` feature it also implements a custom signature scheme based on FN-DSA-512,
+<a href=#23 id=23 data-nosnippet>23</a>//! in pure Rust through the `fn-dsa` crates. FIPS 206 is not final, so it does not follow a standard.
+<a href=#24 id=24 data-nosnippet>24</a>
+<a href=#25 id=25 data-nosnippet>25</a></span><span class="comment">// Each scheme is a self-contained module directory; a new scheme is a sibling directory plus
+<a href=#26 id=26 data-nosnippet>26</a>// one line here, and its tests in src/tests/&lt;scheme&gt;_tests.rs.
+<a href=#27 id=27 data-nosnippet>27</a></span><span class="attr">#[cfg(feature = <span class="string">"fndsa512"</span>)]
+<a href=#28 id=28 data-nosnippet>28</a></span><span class="kw">pub mod </span>fndsa512;
+<a href=#29 id=29 data-nosnippet>29</a><span class="attr">#[cfg(feature = <span class="string">"mldsa44"</span>)]
+<a href=#30 id=30 data-nosnippet>30</a></span><span class="kw">pub mod </span>mldsa44;
+<a href=#31 id=31 data-nosnippet>31</a><span class="kw">pub mod </span>mldsa65;
+<a href=#32 id=32 data-nosnippet>32</a><span class="kw">pub mod </span>slip10;
+<a href=#33 id=33 data-nosnippet>33</a><span class="kw">pub mod </span>sphincs;
+<a href=#34 id=34 data-nosnippet>34</a>
+<a href=#35 id=35 data-nosnippet>35</a><span class="attr">#[cfg(all(test, feature = <span class="string">"fndsa512"</span>))]
+<a href=#36 id=36 data-nosnippet>36</a>#[path = <span class="string">"tests/fndsa512_tests.rs"</span>]
+<a href=#37 id=37 data-nosnippet>37</a></span><span class="kw">pub mod </span>fndsa512_tests;
+<a href=#38 id=38 data-nosnippet>38</a>
+<a href=#39 id=39 data-nosnippet>39</a><span class="attr">#[cfg(all(test, feature = <span class="string">"mldsa44"</span>))]
+<a href=#40 id=40 data-nosnippet>40</a>#[path = <span class="string">"tests/mldsa44_tests.rs"</span>]
+<a href=#41 id=41 data-nosnippet>41</a></span><span class="kw">pub mod </span>mldsa44_tests;
+<a href=#42 id=42 data-nosnippet>42</a>
+<a href=#43 id=43 data-nosnippet>43</a><span class="attr">#[cfg(test)]
+<a href=#44 id=44 data-nosnippet>44</a>#[path = <span class="string">"tests/mldsa65_tests.rs"</span>]
+<a href=#45 id=45 data-nosnippet>45</a></span><span class="kw">pub mod </span>mldsa65_tests;
 </code></pre></div></section></main></body></html>
