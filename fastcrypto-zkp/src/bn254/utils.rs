@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::bn254::zk_login::poseidon_zk_login;
-use crate::bn254::zk_login::{OIDCProvider, ZkLoginInputsReader};
+use crate::bn254::zk_login::{OIDCProvider, VersionedZkLoginInputs, ZkLoginInputsReader};
 use crate::bn254::zk_login_api::Bn254Fr;
 use crate::zk_login_utils::Bn254FrElement;
-use fastcrypto::error::FastCryptoError;
-use fastcrypto::hash::{Blake2b256, HashFunction};
+use fastcrypto::encoding::Hex;
+use fastcrypto::error::{FastCryptoError, FastCryptoResult};
+use fastcrypto::hash::{Blake2b256, HashFunction, Sha256};
 use fastcrypto::rsa::Base64UrlUnpadded;
 use fastcrypto::rsa::Encoding;
 use num_bigint::BigUint;
@@ -63,7 +64,7 @@ pub(crate) fn gen_address_seed_with_salt_hash(
     .to_string())
 }
 
-/// Return the OIDC URL for the given parameters. Crucially the nonce is computed.
+/// Return the OIDC authorization URL with a zkLogin V1 nonce.
 pub fn get_oidc_url(
     provider: OIDCProvider,
     eph_pk_bytes: &[u8],
@@ -73,6 +74,30 @@ pub fn get_oidc_url(
     jwt_randomness: &str,
 ) -> Result<String, FastCryptoError> {
     let nonce = get_nonce(eph_pk_bytes, max_epoch, jwt_randomness)?;
+    oidc_url_with_nonce(provider, client_id, redirect_url, &nonce)
+}
+
+/// Return the OIDC authorization URL with a zkLogin V2 nonce.
+/// `eph_pubkey_hash` is BLAKE2b-256 of the scheme flag followed by the public key bytes.
+pub fn get_oidc_url_v2(
+    provider: OIDCProvider,
+    eph_pubkey_hash: &[u8; 32],
+    max_epoch: u64,
+    client_id: &str,
+    redirect_url: &str,
+    jwt_randomness: &[u8; 16],
+) -> FastCryptoResult<String> {
+    let nonce = get_nonce_v2(eph_pubkey_hash, max_epoch, jwt_randomness);
+    oidc_url_with_nonce(provider, client_id, redirect_url, &nonce)
+}
+
+/// Build the provider's authorization URL using a nonce computed by the caller.
+fn oidc_url_with_nonce(
+    provider: OIDCProvider,
+    client_id: &str,
+    redirect_url: &str,
+    nonce: &str,
+) -> FastCryptoResult<String> {
     Ok(match provider {
             OIDCProvider::Google => format!("https://accounts.google.com/o/oauth2/v2/auth?client_id={}&response_type=id_token&redirect_uri={}&scope=openid&nonce={}", client_id, redirect_url, nonce),
             OIDCProvider::Twitch => format!("https://id.twitch.tv/oauth2/authorize?client_id={}&force_verify=true&lang=en&login_type=login&redirect_uri={}&response_type=id_token&scope=openid&nonce={}", client_id, redirect_url, nonce),
@@ -135,6 +160,23 @@ pub fn get_nonce(
     Ok(Base64UrlUnpadded::encode(truncated, &mut buf)
         .unwrap()
         .to_string())
+}
+
+/// Derive the zkLogin V2 nonce from the caller's BLAKE2b-256 digest of the scheme-flagged key.
+///
+/// Hash the 32-byte key digest, 8-byte big-endian epoch, and 16-byte randomness together
+/// with SHA-256. Encode the last 20 bytes of the resulting digest as unpadded base64url.
+pub fn get_nonce_v2(
+    eph_pubkey_hash: &[u8; 32],
+    max_epoch: u64,
+    jwt_randomness: &[u8; 16],
+) -> String {
+    let mut hasher = Sha256::default();
+    hasher.update(eph_pubkey_hash);
+    hasher.update(max_epoch.to_be_bytes());
+    hasher.update(jwt_randomness);
+    let digest = hasher.finalize();
+    Base64UrlUnpadded::encode_string(&digest.as_ref()[12..])
 }
 
 /// A response struct for the salt server.
@@ -202,6 +244,160 @@ pub async fn get_proof(
     Ok(get_proof_response)
 }
 
+const V2_MAX_KC_VALUE_LEN: usize = 128;
+const V2_MAX_AUD_VALUE_LEN: usize = 173;
+
+/// Reject escaped, empty, or oversized V2 seed claims before sending the JWT to the prover.
+fn validate_v2_seed_claims(jwt: &str) -> FastCryptoResult<()> {
+    use std::borrow::Cow;
+    use std::fmt;
+
+    // Track whether a JSON string key was decoded from an escape sequence.
+    // Escapes in unrelated keys (e.g. Slack's `https:\/\/...`) and values (e.g. `iss`) are allowed.
+    struct JsonKey<'a> {
+        value: Cow<'a, str>,
+        escaped: bool,
+    }
+
+    impl<'de: 'a, 'a> Deserialize<'de> for JsonKey<'a> {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct KeyVisitor;
+            impl<'de> serde::de::Visitor<'de> for KeyVisitor {
+                type Value = JsonKey<'de>;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a JSON string key")
+                }
+                fn visit_borrowed_str<E: serde::de::Error>(
+                    self,
+                    v: &'de str,
+                ) -> Result<Self::Value, E> {
+                    Ok(JsonKey {
+                        value: Cow::Borrowed(v),
+                        escaped: false,
+                    })
+                }
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                    Ok(JsonKey {
+                        value: Cow::Owned(v.to_owned()),
+                        escaped: true,
+                    })
+                }
+            }
+            deserializer.deserialize_str(KeyVisitor)
+        }
+    }
+
+    // Borrowed `&'a str` values require the raw JSON bytes to match the decoded value.
+    struct SeedClaims<'a> {
+        sub: &'a str,
+        aud: &'a str,
+    }
+
+    impl<'de: 'a, 'a> Deserialize<'de> for SeedClaims<'a> {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct ClaimsVisitor;
+            impl<'de> serde::de::Visitor<'de> for ClaimsVisitor {
+                type Value = SeedClaims<'de>;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a JWT payload object")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Self::Value, A::Error> {
+                    let mut sub: Option<&'de str> = None;
+                    let mut aud: Option<&'de str> = None;
+                    while let Some(key) = map.next_key::<JsonKey<'de>>()? {
+                        match key.value.as_ref() {
+                            "sub" => {
+                                if key.escaped || sub.is_some() {
+                                    return Err(serde::de::Error::custom("invalid sub key"));
+                                }
+                                sub = Some(map.next_value::<&'de str>()?);
+                            }
+                            "aud" => {
+                                if key.escaped || aud.is_some() {
+                                    return Err(serde::de::Error::custom("invalid aud key"));
+                                }
+                                aud = Some(map.next_value::<&'de str>()?);
+                            }
+                            _ => {
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            }
+                        }
+                    }
+                    Ok(SeedClaims {
+                        sub: sub.ok_or_else(|| serde::de::Error::missing_field("sub"))?,
+                        aud: aud.ok_or_else(|| serde::de::Error::missing_field("aud"))?,
+                    })
+                }
+            }
+            deserializer.deserialize_map(ClaimsVisitor)
+        }
+    }
+
+    let mut parts = jwt.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(FastCryptoError::InvalidInput);
+    };
+    let payload =
+        Base64UrlUnpadded::decode_vec(payload).map_err(|_| FastCryptoError::InvalidInput)?;
+    if !payload.starts_with(b"{") {
+        return Err(FastCryptoError::InvalidInput);
+    }
+    let claims: SeedClaims =
+        serde_json::from_slice(&payload).map_err(|_| FastCryptoError::InvalidInput)?;
+    if claims.sub.is_empty()
+        || claims.sub.len() > V2_MAX_KC_VALUE_LEN
+        || claims.aud.is_empty()
+        || claims.aud.len() > V2_MAX_AUD_VALUE_LEN
+    {
+        return Err(FastCryptoError::InvalidInput);
+    }
+    Ok(())
+}
+
+/// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
+///
+/// Pass the same ephemeral public key hash, epoch, and randomness used for [`get_nonce_v2`].
+///
+/// This decodes the prover response. To check that it matches the request, compare its header and
+/// extended issuer claim with the original JWT. Compare its address seed with the seed recomputed
+/// from the JWT claims, the `sub` claim name, and the salt.
+pub async fn get_proof_v2(
+    client: &Client,
+    jwt_token: &str,
+    max_epoch: u64,
+    jwt_randomness: &[u8; 16],
+    eph_pubkey_hash: &[u8; 32],
+    salt: &[u8; 16],
+    prover_url: &str,
+) -> FastCryptoResult<VersionedZkLoginInputs> {
+    validate_v2_seed_claims(jwt_token)?;
+    let response = client
+        .post(prover_url)
+        .json(&json!({
+            "jwt": jwt_token,
+            "ephPubkeyHash": Hex::encode_with_format(eph_pubkey_hash),
+            "maxEpoch": max_epoch.to_string(),
+            "jwtRandomness": u128::from_be_bytes(*jwt_randomness).to_string(),
+            "salt": u128::from_be_bytes(*salt).to_string(),
+            "keyClaimName": "sub",
+        }))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| {
+            FastCryptoError::GeneralError(format!("V2 prover request failed: {}", e.without_url()))
+        })?;
+    let inputs = response.json().await.map_err(|e| {
+        FastCryptoError::GeneralError(format!("Invalid V2 prover response: {}", e.without_url()))
+    })?;
+    Ok(VersionedZkLoginInputs::V2(inputs))
+}
+
 /// Given a `flag || pk_bytes` byte string of length 33 to 47, returns two `Bn254Fr` obtained
 /// by splitting the input 16 bytes from the end. Errors if the length is outside `[33, 47]`.
 pub fn split_to_two_frs(eph_pk_bytes: &[u8]) -> Result<(Bn254Fr, Bn254Fr), FastCryptoError> {
@@ -256,4 +452,48 @@ pub async fn get_test_issuer_jwt_token(
 pub struct TestIssuerJWTResponse {
     /// JWT token string.
     pub jwt: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_v2_seed_claims() {
+        let validate = |payload: &str| {
+            let encoded = Base64UrlUnpadded::encode_string(payload.as_bytes());
+            validate_v2_seed_claims(&format!("header.{encoded}.signature"))
+        };
+        assert!(validate(r#"{"sub":"user/1","aud":"app","iss":"https:\/\/issuer"}"#).is_ok());
+        // Escapes in unrelated keys (like Slack's custom claims) are allowed.
+        assert!(
+            validate(r#"{"https:\/\/slack.com\/team_id":"T1","sub":"user","aud":"app"}"#).is_ok()
+        );
+        // Exact circuit length limits for sub (128) and aud (173) are accepted.
+        let max_sub = "s".repeat(V2_MAX_KC_VALUE_LEN);
+        let max_aud = "a".repeat(V2_MAX_AUD_VALUE_LEN);
+        assert!(validate(&format!(r#"{{"sub":"{max_sub}","aud":"{max_aud}"}}"#)).is_ok());
+
+        for payload in [
+            r#"{"sub":"user\/1","aud":"app"}"#,
+            r#"{"sub":"user","aud":"\u0041pp"}"#,
+            r#"{"\u0073ub":"user","aud":"app"}"#,
+            r#"{"sub":"user","\u0061ud":"app"}"#,
+            r#" {"sub":"user","aud":"app"}"#,
+            r#"{"sub":"","aud":"app"}"#,
+            r#"{"sub":"user","aud":""}"#,
+            r#"{"sub":"user","aud":["app"]}"#,
+            r#"{"sub":"user","sub":"other","aud":"app"}"#,
+            r#"{"sub":"user","aud":"app","aud":"other"}"#,
+            r#"["user","app"]"#,
+            &format!(r#"{{"sub":"{max_sub}x","aud":"app"}}"#),
+            &format!(r#"{{"sub":"user","aud":"{max_aud}x"}}"#),
+        ] {
+            assert_eq!(
+                validate(payload),
+                Err(FastCryptoError::InvalidInput),
+                "{payload}"
+            );
+        }
+    }
 }

@@ -66,8 +66,13 @@ impl JWTHeader {
     pub fn new(header_base64: &str) -> Result<Self, FastCryptoError> {
         let header_bytes = Base64UrlUnpadded::decode_vec(header_base64)
             .map_err(|_| FastCryptoError::InvalidInput)?;
+        Self::from_json(&header_bytes)
+    }
+
+    /// Parse the decoded header (JSON text) into a [struct JWTHeader].
+    pub fn from_json(header: &[u8]) -> Result<Self, FastCryptoError> {
         let header: JWTHeader =
-            serde_json::from_slice(&header_bytes).map_err(|_| FastCryptoError::InvalidInput)?;
+            serde_json::from_slice(header).map_err(|_| FastCryptoError::InvalidInput)?;
         if header.alg != "RS256" {
             return Err(FastCryptoError::GeneralError("Invalid header".to_string()));
         }
