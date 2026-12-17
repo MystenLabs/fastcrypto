@@ -296,12 +296,6 @@ impl PartialEq for Secp384r1Signature {
 
 impl Eq for Secp384r1Signature {}
 
-impl Hash for Secp384r1Signature {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.bytes.hash(state);
-    }
-}
-
 impl Authenticator for Secp384r1Signature {
     type PubKey = Secp384r1PublicKey;
     type PrivKey = Secp384r1PrivateKey;
