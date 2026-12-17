@@ -1369,7 +1369,7 @@ fn test_verify_dev_v2_prover_response() {
     assert_eq!(round_trip, inputs);
     assert!(verify(&round_trip, max_epoch, &ZkLoginEnv::Test).is_ok());
 
-    // No production V2 key exists yet.
+    // A dev-v2 proof must not verify against the production V2 key.
     assert!(verify(&inputs, max_epoch, &ZkLoginEnv::Prod).is_err());
 
     // A different max epoch changes the public input.
