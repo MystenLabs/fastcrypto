@@ -888,6 +888,15 @@ fn hash_public_key() {
 }
 
 #[test]
+fn hash_signature() {
+    let sig = keys().pop().unwrap().sign(MSG);
+    let rebuilt = <Secp384r1Signature as ToFromBytes>::from_bytes(sig.as_bytes()).unwrap();
+    assert_eq!(sig, rebuilt);
+    assert_eq!(hash_of(&sig), hash_of(&rebuilt));
+    assert_eq!(hash_of(&sig), hash_of(sig.as_bytes()));
+}
+
+#[test]
 fn fmt_public_key() {
     let kp = keys().pop().unwrap();
     let public_key = kp.public();

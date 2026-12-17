@@ -44,7 +44,9 @@ use p384::ecdsa::{
 };
 use p384::elliptic_curve::group::GroupEncoding;
 use p384::elliptic_curve::scalar::IsHigh;
+use std::cmp::Ordering;
 use std::fmt::{self, Debug};
+use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 use zeroize::Zeroizing;
 
@@ -68,8 +70,11 @@ pub const SECP384R1_KEYPAIR_LENGTH: usize = SECP384R1_PRIVATE_KEY_LENGTH;
 /// even and `0x03` if it is odd, followed by the x-coordinate as 48 big-endian bytes. This is the
 /// only accepted encoding: decoding rejects the uncompressed and compact formats, the identity,
 /// x-coordinates that are not reduced modulo the field modulus and points not on the curve.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Secp384r1PublicKey([u8; SECP384R1_PUBLIC_KEY_LENGTH]);
+#[derive(Clone)]
+pub struct Secp384r1PublicKey {
+    pubkey: ExternalPublicKey,
+    bytes: [u8; SECP384R1_PUBLIC_KEY_LENGTH],
+}
 
 /// Secp384r1 private key.
 ///
@@ -89,8 +94,11 @@ pub struct Secp384r1PrivateKey {
 /// or s that are zero or not smaller than the group order.
 /// Signing always produces a signature with a low s (s <= n / 2) and [VerifyingKey::verify] rejects
 /// signatures with a high s, so for each signature there is only one encoding that verifies.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secp384r1Signature([u8; SECP384R1_SIGNATURE_LENGTH]);
+#[derive(Clone)]
+pub struct Secp384r1Signature {
+    sig: ExternalSignature,
+    bytes: [u8; SECP384R1_SIGNATURE_LENGTH],
+}
 
 /// Secp384r1 public/private key pair.
 ///
@@ -114,20 +122,48 @@ impl ToFromBytes for Secp384r1PublicKey {
             return Err(InvalidInput);
         }
         // This fails if x is not reduced modulo the field modulus or not on the curve.
-        ExternalPublicKey::from_sec1_bytes(&bytes).map_err(|_| InvalidInput)?;
-        Ok(Secp384r1PublicKey(bytes))
+        let pubkey = ExternalPublicKey::from_sec1_bytes(&bytes).map_err(|_| InvalidInput)?;
+        Ok(Secp384r1PublicKey { pubkey, bytes })
     }
 }
 
 impl AsRef<[u8]> for Secp384r1PublicKey {
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        &self.bytes
+    }
+}
+
+impl PartialEq for Secp384r1PublicKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for Secp384r1PublicKey {}
+
+impl Hash for Secp384r1PublicKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.bytes.hash(state);
+    }
+}
+
+impl PartialOrd for Secp384r1PublicKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Secp384r1PublicKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.bytes.cmp(&other.bytes)
     }
 }
 
 impl<'a> From<&'a Secp384r1PrivateKey> for Secp384r1PublicKey {
     fn from(secret: &'a Secp384r1PrivateKey) -> Self {
-        Secp384r1PublicKey(secret.privkey.verifying_key().as_affine().to_bytes().into())
+        let pubkey = *secret.privkey.verifying_key();
+        let bytes = pubkey.as_affine().to_bytes().into();
+        Secp384r1PublicKey { pubkey, bytes }
     }
 }
 
@@ -154,19 +190,12 @@ impl Secp384r1PublicKey {
         signature: &Secp384r1Signature,
         accept_high_s: bool,
     ) -> Result<(), FastCryptoError> {
-        // The key and signature bytes were checked on decoding, so they parse.
-        match (
-            ExternalPublicKey::from_sec1_bytes(&self.0),
-            ExternalSignature::from_slice(&signature.0),
-        ) {
-            (Ok(pubkey), Ok(sig))
-                if (accept_high_s || !bool::from(sig.s().is_high()))
-                    && pubkey.verify(msg, &sig).is_ok() =>
-            {
-                Ok(())
-            }
-            _ => Err(InvalidSignature),
+        if !accept_high_s && bool::from(signature.sig.s().is_high()) {
+            return Err(InvalidSignature);
         }
+        self.pubkey
+            .verify(msg, &signature.sig)
+            .map_err(|_| InvalidSignature)
     }
 }
 
@@ -248,14 +277,28 @@ impl ToFromBytes for Secp384r1Signature {
             .try_into()
             .map_err(|_| InputLengthWrong(SECP384R1_SIGNATURE_LENGTH))?;
         // This fails if r or s is zero or not smaller than the group order.
-        ExternalSignature::from_slice(&bytes).map_err(|_| InvalidInput)?;
-        Ok(Secp384r1Signature(bytes))
+        let sig = ExternalSignature::from_slice(&bytes).map_err(|_| InvalidInput)?;
+        Ok(Secp384r1Signature { sig, bytes })
     }
 }
 
 impl AsRef<[u8]> for Secp384r1Signature {
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        &self.bytes
+    }
+}
+
+impl PartialEq for Secp384r1Signature {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for Secp384r1Signature {}
+
+impl Hash for Secp384r1Signature {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.bytes.hash(state);
     }
 }
 
@@ -341,8 +384,9 @@ impl Signer<Secp384r1Signature> for Secp384r1KeyPair {
     /// Sign the SHA-384 hash of the message with a nonce from RFC 6979. The signature has a low s.
     fn sign(&self, msg: &[u8]) -> Secp384r1Signature {
         let sig: ExternalSignature = self.secret.privkey.sign(msg);
+        let sig = sig.normalize_s().unwrap_or(sig);
         let mut bytes = [0; SECP384R1_SIGNATURE_LENGTH];
-        bytes.copy_from_slice(&sig.normalize_s().unwrap_or(sig).to_bytes());
-        Secp384r1Signature(bytes)
+        bytes.copy_from_slice(&sig.to_bytes());
+        Secp384r1Signature { sig, bytes }
     }
 }
