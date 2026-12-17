@@ -4,8 +4,8 @@
 use std::str::FromStr;
 
 use crate::bn254::utils::{
-    gen_address_seed, gen_address_seed_with_salt_hash, get_nonce, get_nonce_v2, get_oidc_url_v2,
-    get_zk_login_address,
+    gen_address_seed, gen_address_seed_v2, gen_address_seed_with_salt_hash, get_nonce,
+    get_nonce_v2, get_oidc_url_v2, get_zk_login_address,
 };
 use crate::bn254::zk_login::big_int_array_to_bits;
 use crate::bn254::zk_login::bitarray_to_bytearray;
@@ -1070,6 +1070,47 @@ fn test_v2_proof_points_vectors() {
 }
 
 #[test]
+fn test_v2_address_vectors() {
+    let vectors: serde_json::Value = serde_json::from_str(V2_VECTORS).unwrap();
+    let cases = vectors["address"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let (inputs, expected) = (&case["inputs"], &case["expected"]);
+        let salt = inputs["salt"]
+            .as_str()
+            .unwrap()
+            .parse::<u128>()
+            .unwrap()
+            .to_be_bytes();
+        let seed = gen_address_seed_v2(
+            &salt,
+            inputs["keyClaimName"].as_str().unwrap(),
+            inputs["keyClaimValue"].as_str().unwrap(),
+            inputs["aud"].as_str().unwrap(),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(
+            Hex::encode_with_format(seed),
+            expected["addressSeedSha256"],
+            "{name}"
+        );
+    }
+
+    // Reject empty or oversized claim fields.
+    let salt = [0u8; 16];
+    let max_name = "k".repeat(36);
+    let max_val = "v".repeat(128);
+    let max_aud = "a".repeat(173);
+    assert!(gen_address_seed_v2(&salt, "", "v", "a").is_err());
+    assert!(gen_address_seed_v2(&salt, "k", "", "a").is_err());
+    assert!(gen_address_seed_v2(&salt, "k", "v", "").is_err());
+    assert!(gen_address_seed_v2(&salt, &format!("{max_name}x"), "v", "a").is_err());
+    assert!(gen_address_seed_v2(&salt, "k", &format!("{max_val}x"), "a").is_err());
+    assert!(gen_address_seed_v2(&salt, "k", "v", &format!("{max_aud}x")).is_err());
+}
+
+#[test]
 fn test_v2_login_vectors() {
     // The vectors have no real proof. Use the dev-v2 proof, because only the fields are tested.
     let proof: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
@@ -1094,8 +1135,30 @@ fn test_v2_login_vectors() {
 
         // The header is the decoded first part of the JWT.
         let jwt = inputs["jwt"].as_str().unwrap();
+        let mut jwt_parts = jwt.split('.');
         let header_base64 = Base64UrlUnpadded::encode_string(input.header_json.as_bytes());
-        assert_eq!(header_base64, jwt.split('.').next().unwrap(), "{name}");
+        assert_eq!(header_base64, jwt_parts.next().unwrap(), "{name}");
+        let payload_bytes = Base64UrlUnpadded::decode_vec(jwt_parts.next().unwrap()).unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&payload_bytes).unwrap();
+        let claim_name = inputs["keyClaimName"].as_str().unwrap();
+        let salt = inputs["salt"]
+            .as_str()
+            .unwrap()
+            .parse::<u128>()
+            .unwrap()
+            .to_be_bytes();
+        let seed = gen_address_seed_v2(
+            &salt,
+            claim_name,
+            payload[claim_name].as_str().unwrap(),
+            payload["aud"].as_str().unwrap(),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(
+            Hex::encode_with_format(seed),
+            expected["addressSeedSha256"],
+            "{name}"
+        );
 
         let eph_pubkey = Hex::decode(inputs["ephemeralPublicKey"].as_str().unwrap()).unwrap();
         let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;

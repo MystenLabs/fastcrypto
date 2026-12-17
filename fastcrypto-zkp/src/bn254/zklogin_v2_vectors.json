@@ -7,7 +7,7 @@
         "ephemeralPublicKey is flagged: the Sui scheme flag byte, then the key bytes.",
         "ephPubkeyHash is Blake2b-256(ephemeralPublicKey). It equals the Sui address of the key. The /v2 prover request sends it, and the nonce hashes it.",
         "keyClaimValue and aud are the raw JWT bytes between the quotes. zkLogin does not support a JSON escape in them: a client must reject such a value. iss is decoded.",
-        "address is Blake2b-256(0x08 || len(iss) as 1 byte || iss || addressSeedSha256), with the decoded iss.",
+        "address is Blake2b-256(0x08 || 0x00 || len(iss) as 1 byte || iss || secondSignatureKind || addressSeedSha256), with the decoded iss (0x00 = V2 inner version; secondSignatureKind: 0x00 = None (default when omitted, e.g. login cases), 0x01 = Enclave).",
         "login: jwt is signed with an insecure dev RSA key, not the issuer's key. jwk is its public key, with n and e in unpadded base64url.",
         "login: a client (TS SDK) reads inputs and must produce expected.ephPubkeyHash, expected.nonce, expected.addressSeedSha256, and expected.address.",
         "login: a verifier (fastcrypto, Sui, Rust SDK) reads expected.extIssAscii, expected.headerJson, and expected.addressSeedSha256 as the signature fields, with ephemeralPublicKey, maxEpoch, and jwk. It must produce expected.ephPubkeyHash, expected.iss, expected.address, and expected.publicInputsHash. These field names are the names in the /v2 prover response.",
@@ -98,11 +98,12 @@
                 "keyClaimName": "sub",
                 "keyClaimValue": "user-12345",
                 "aud": "https://example.com/zklogin",
-                "iss": "https://issuer.example"
+                "iss": "https://issuer.example",
+                "secondSignatureKind": 0
             },
             "expected": {
                 "addressSeedSha256": "0x74b2f52bef9d0f67b24353bea8a53863b7ab16bf2486969900160f02881bf3da",
-                "address": "0x0b2f19b308e5fb8a53a1c490ece972258577f2f455a3e18ba6aa0e727ce9480a"
+                "address": "0x10f755dde9ca7529e7eee6052b4f6aa878494ace67fcdd1f4feea493eb9f23c9"
             }
         },
         {
@@ -112,11 +113,27 @@
                 "keyClaimName": "sub",
                 "keyClaimValue": "106294049240999307923",
                 "aud": "25769832374-famecqrhe2gkebt5fvqms2263046lj96.apps.googleusercontent.com",
-                "iss": "https://accounts.google.com"
+                "iss": "https://accounts.google.com",
+                "secondSignatureKind": 0
             },
             "expected": {
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
-                "address": "0x8396e29168353eb9d2c6f3cfa5804acd76e07132d3476a185cb7500243f41841"
+                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8"
+            }
+        },
+        {
+            "name": "enclave second signer: same seed with secondSignatureKind 0x01 gives a different address",
+            "inputs": {
+                "salt": "283089722053851751073973683904920435104",
+                "keyClaimName": "sub",
+                "keyClaimValue": "106294049240999307923",
+                "aud": "25769832374-famecqrhe2gkebt5fvqms2263046lj96.apps.googleusercontent.com",
+                "iss": "https://accounts.google.com",
+                "secondSignatureKind": 1
+            },
+            "expected": {
+                "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
+                "address": "0x1bb11c4db71c18cfd06d564ada2a12c03f2dbe4b854d8251fa34b36e66af6875"
             }
         },
         {
@@ -126,11 +143,12 @@
                 "keyClaimName": "email",
                 "keyClaimValue": "alice@example.com",
                 "aud": "25769832374-famecqrhe2gkebt5fvqms2263046lj96.apps.googleusercontent.com",
-                "iss": "https://accounts.google.com"
+                "iss": "https://accounts.google.com",
+                "secondSignatureKind": 0
             },
             "expected": {
                 "addressSeedSha256": "0x4b8f4ea84fd3d21c73ebd43017c335dcffa80cc54dd64baa8fbc56813f89b76b",
-                "address": "0x845845b84177e31353e8e4c83f2d12498694c5af950c8aab53d2abe45910d3c2"
+                "address": "0x162f0ce93704ce0c1bf9fff9381a65cf70527c821fe821f7c9836f3271a07d3b"
             }
         },
         {
@@ -140,11 +158,12 @@
                 "keyClaimName": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
                 "keyClaimValue": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
                 "aud": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "iss": "https://issuer.example"
+                "iss": "https://issuer.example",
+                "secondSignatureKind": 0
             },
             "expected": {
                 "addressSeedSha256": "0xc92e49dd1e7ccada74132d02c40f75f0571e71b689c4953c7ef533aa4e959b0d",
-                "address": "0xf325535aff88e7123372a7f35cad2273192d379b08a77b840af9e63c12dde78c"
+                "address": "0xd6f0e490bfafb78eb1d9c5aa815f88574587019d2c11850c8c1793db6a80a52f"
             }
         }
     ],
@@ -171,7 +190,7 @@
                 "nonce": "mBNPLFgtTt09eT8GBLm81cAg90U",
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
                 "iss": "https://accounts.google.com",
-                "address": "0x8396e29168353eb9d2c6f3cfa5804acd76e07132d3476a185cb7500243f41841",
+                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8",
                 "extIssAscii": "\"iss\":\"https://accounts.google.com\",",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "7250523904015869687794863291108549397631832542858895392128205495481422169089"
@@ -199,7 +218,7 @@
                 "nonce": "ZN64jUXWO8S47n7ylY_Mf6e0iWM",
                 "addressSeedSha256": "0xc2e61e54bc8a94513037a065a754c6a2056396cf52f09a647f39662b17116341",
                 "iss": "https://www.facebook.com",
-                "address": "0xe3df66d2d01e96bdd054d99e068a96f59e3d4e7c49c950ceb19bd6fafb48f5fa",
+                "address": "0x6568d6495f98b82427ed6c050e7588d02acd858cefaa74d06587bd5eed9d835f",
                 "extIssAscii": "\"iss\":\"https:\\/\\/www.facebook.com\",",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "4314447150568954324969586381731420673925611144572695185016404589691970113078"
@@ -227,7 +246,7 @@
                 "nonce": "mBNPLFgtTt09eT8GBLm81cAg90U",
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
                 "iss": "https://accounts.google.com",
-                "address": "0x8396e29168353eb9d2c6f3cfa5804acd76e07132d3476a185cb7500243f41841",
+                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8",
                 "extIssAscii": "\"iss\":\"https://accounts.google.com\"}",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "3947405751512760774954563728114555137674359312239936663476524325893642760405"
@@ -255,7 +274,7 @@
                 "nonce": "mBNPLFgtTt09eT8GBLm81cAg90U",
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
                 "iss": "https://accounts.google.com",
-                "address": "0x8396e29168353eb9d2c6f3cfa5804acd76e07132d3476a185cb7500243f41841",
+                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8",
                 "extIssAscii": "\"iss\" : \"https://accounts.google.com\" ,",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "3709773970114002583045695143246662127057305339683457771677429011251686206204"
@@ -283,7 +302,7 @@
                 "nonce": "nWHKYQXgJt4DBLwgHiaOYD6gSZ8",
                 "addressSeedSha256": "0x0684ece9a43c9c9a6f9ac37a1b22cead6ca1c37ee7bd48a1b40e535cb3e1ee1b",
                 "iss": "https://iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
-                "address": "0xcbca62ffc51fc379feab4fe34e21da74f36a0e44f9de481a709281a18b23f9ef",
+                "address": "0x1bc18ed6d4c22903ac692759c81e518028f98465b1cd01c8b1941abe7f4b9204",
                 "extIssAscii": "\"iss\":\"https://iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\",",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "13519985140704536742737664150353467554716806895655856119547372715007386662550"
