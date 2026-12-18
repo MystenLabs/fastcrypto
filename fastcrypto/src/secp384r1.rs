@@ -355,13 +355,29 @@ impl Signer<Secp384r1Signature> for Secp384r1KeyPair {
 mod msm {
     use crate::error::FastCryptoError;
     use crate::groups::multiplier::windowed::WindowedScalarMultiplier;
-    use crate::groups::multiplier::ScalarMultiplier;
+    use crate::groups::multiplier::{ScalarMultiplier, ToLittleEndianBytes};
+    use crate::groups::Doubling;
     use lazy_static::lazy_static;
     use p384::ecdsa::Signature;
+    use p384::elliptic_curve::group::Group;
     use p384::elliptic_curve::ops::Invert;
     use p384::elliptic_curve::ops::Reduce;
     use p384::elliptic_curve::point::AffineCoordinates;
     use p384::{AffinePoint, FieldBytes, ProjectivePoint, Scalar, U384};
+
+    impl Doubling for ProjectivePoint {
+        fn double(self) -> Self {
+            Group::double(&self)
+        }
+    }
+
+    impl ToLittleEndianBytes for Scalar {
+        fn to_le_bytes(&self) -> Vec<u8> {
+            let mut bytes = self.to_bytes().to_vec();
+            bytes.reverse();
+            bytes
+        }
+    }
 
     /// The number of precomputed multiples of the generator. This is the value used for secp256r1.
     const PRECOMPUTED_POINTS: usize = 256;
