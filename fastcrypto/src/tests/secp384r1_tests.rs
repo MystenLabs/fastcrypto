@@ -1169,3 +1169,32 @@ fn test_proptest_strategies_are_not_vacuous() {
         );
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn test_verify_matches_p384(
+        kp in arb_keypair(),
+        msg in collection::vec(any::<u8>(), 0..64),
+        negate in any::<bool>(),
+        flip in prop::option::of((0..SIG_LENGTH, 0u8..8)),
+    ) {
+        // The windowed two-scalar multiplication in verify gives the same result as p384, for
+        // signatures with a low or a high s and for signatures with one bit flipped.
+        let mut bytes = kp.sign(&msg).as_ref().to_vec();
+        if negate {
+            bytes = negate_s(&bytes).to_vec();
+        }
+        if let Some((i, bit)) = flip {
+            bytes[i] ^= 1 << bit;
+        }
+        let Ok(signature) = <Secp384r1Signature as ToFromBytes>::from_bytes(&bytes) else {
+            return Ok(());
+        };
+        let pk = p384::ecdsa::VerifyingKey::from_sec1_bytes(kp.public().as_bytes()).unwrap();
+        let sig = p384::ecdsa::Signature::from_slice(&bytes).unwrap();
+        let expected = p384::ecdsa::signature::Verifier::verify(&pk, &msg, &sig).is_ok();
+        prop_assert_eq!(kp.public().verify_also_high_s(&msg, &signature).is_ok(), expected);
+    }
+}
