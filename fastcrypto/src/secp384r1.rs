@@ -379,7 +379,7 @@ mod msm {
         }
     }
 
-    /// The number of precomputed multiples of the generator. This is the value used for secp256r1.
+    /// The number of precomputed multiples of the generator.
     const PRECOMPUTED_POINTS: usize = 256;
 
     /// The window width for the public key. This is about log2(sqrt(384)) + 1.
