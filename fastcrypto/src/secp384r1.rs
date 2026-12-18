@@ -390,8 +390,8 @@ mod msm {
             WindowedScalarMultiplier::new(ProjectivePoint::GENERATOR, ProjectivePoint::IDENTITY);
     }
 
-    /// The same steps as `verify_prehashed` in ecdsa-0.16.9/src/hazmat.rs. The digest is 48 bytes,
-    /// the size of the field, so bits2field leaves it unchanged.
+    /// The same steps as `verify_prehashed` in ecdsa-0.16.9/src/hazmat.rs. A SHA-384 digest has the
+    /// bit length of the group order, so it is reduced without truncation.
     pub(super) fn verify_prehash(
         q: &AffinePoint,
         digest: &FieldBytes,
