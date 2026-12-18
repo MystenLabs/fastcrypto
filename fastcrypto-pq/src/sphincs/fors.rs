@@ -8,8 +8,12 @@
 //! - xmss height, xmss index & keypair address to that of the WOTS+ key
 //! - type to FORS_TREE
 
-use crate::sphincs::hash::tweakable_hash;
-use crate::sphincs::merkle::{build_auth_path, compute_root_from_path, merkle_node};
+use digest::Digest;
+
+use crate::sphincs::hash::TweakableHasher;
+use crate::sphincs::merkle::{
+    build_auth_path, compute_root_from_path_with_hasher, merkle_node_with_hasher,
+};
 use crate::sphincs::utils::{bits_to_base, bytes_to_bits};
 use crate::sphincs::{Adrs, AdrsType};
 
@@ -58,28 +62,29 @@ fn fors_tree_adrs(adrs: Adrs, height: impl Into<u32>, index: u32) -> Adrs {
     adrs.with_tree_height(height).with_tree_index(index)
 }
 
-fn fors_sk_gen(
+fn fors_sk_gen_into(
     params: &ForsParams,
     sk_seed: &[u8],
-    pk_seed: &[u8],
+    hasher: &TweakableHasher,
     adrs: Adrs,
     idx: u32,
-) -> Vec<u8> {
+    out: &mut [u8],
+) {
     assert!(idx < params.t * params.k as u32);
 
-    tweakable_hash(
-        pk_seed,
+    hasher.hash_into(
         adrs.with_type(AdrsType::ForsPrf)
             .with_key_pair_address(adrs.get_key_pair_address())
             .with_tree_index(idx),
         sk_seed,
-    )
+        out,
+    );
 }
 
 /// F(sk) — the FORS leaf at forest-global index `idx`. Used by both the signer
 /// (with sk derived from sk_seed) and the verifier (with sk from the signature).
-fn fors_leaf(pk_seed: &[u8], adrs: Adrs, sk: &[u8], idx: u32) -> Vec<u8> {
-    tweakable_hash(pk_seed, fors_tree_adrs(adrs, 0u32, idx), sk)
+fn fors_leaf(hasher: &TweakableHasher, adrs: Adrs, sk: &[u8], idx: u32) -> Vec<u8> {
+    hasher.hash(fors_tree_adrs(adrs, 0u32, idx), sk)
 }
 
 fn fors_node(
@@ -87,22 +92,20 @@ fn fors_node(
     sk_seed: &[u8],
     i: u32,
     z: u16,
-    pk_seed: &[u8],
+    hasher: &TweakableHasher,
     adrs: Adrs,
 ) -> ForsNode {
     assert!(z <= params.a);
     assert!(i < (params.k as u32) * 2u32.pow(u32::from(params.a - z)));
 
+    let n = hasher.n();
     let leaf_generator = |idx| {
-        fors_leaf(
-            pk_seed,
-            adrs,
-            &fors_sk_gen(params, sk_seed, pk_seed, adrs, idx),
-            idx,
-        )
+        let mut sk = [0u8; 32];
+        fors_sk_gen_into(params, sk_seed, hasher, adrs, idx, &mut sk[..n]);
+        fors_leaf(hasher, adrs, &sk[..n], idx)
     };
     let adrs_generator = |height, idx| fors_tree_adrs(adrs, height, idx);
-    merkle_node(&leaf_generator, &adrs_generator, i, z, pk_seed)
+    merkle_node_with_hasher(&leaf_generator, &adrs_generator, i, z, hasher)
 }
 
 /// Unpack `md` into `k` base-`a` digits per FIPS 205 Alg. 7. `md` is
@@ -117,13 +120,9 @@ fn md_to_indices(params: &ForsParams, md: &[u8]) -> Vec<u32> {
 }
 
 /// Compress the k FORS tree roots into the FORS public key (`T_k`).
-fn compress_roots(all_roots: &[u8], pk_seed: &[u8], adrs: Adrs) -> Vec<u8> {
-    tweakable_hash(
-        pk_seed,
-        adrs.with_type(AdrsType::ForsRoots)
-            .with_key_pair_address(adrs.get_key_pair_address()),
-        all_roots,
-    )
+fn fors_roots_adrs(adrs: Adrs) -> Adrs {
+    adrs.with_type(AdrsType::ForsRoots)
+        .with_key_pair_address(adrs.get_key_pair_address())
 }
 
 // ------------------------------------------------------------------
@@ -142,17 +141,20 @@ pub fn fors_sign(
         AdrsType::ForsTree,
         "fors_sign expects a FORS_TREE ADRS"
     );
+    let hasher = TweakableHasher::new(pk_seed);
+    let n = hasher.n();
     let indices = md_to_indices(params, md);
 
     let mut fors_sign = Vec::with_capacity(params.k as usize);
     for i in 0..params.k as u32 {
         let fors_idx = i * params.t + indices[i as usize];
-        let fors_tree_sk = fors_sk_gen(params, sk_seed, pk_seed, adrs, fors_idx);
+        let mut fors_tree_sk = vec![0u8; n];
+        fors_sk_gen_into(params, sk_seed, &hasher, adrs, fors_idx, &mut fors_tree_sk);
         // Indices are contiguous across the forest, so shift tree i's local sibling
         // index into the global forest-wide index space at each height.
         let node_at = |height, sib| {
             let shift = i * 2u32.pow(u32::from(params.a - height));
-            fors_node(params, sk_seed, shift + sib, height, pk_seed, adrs)
+            fors_node(params, sk_seed, shift + sib, height, &hasher, adrs)
         };
         let auth = build_auth_path(params.a, indices[i as usize], node_at);
         fors_sign.push(ForsTreeSignature {
@@ -177,21 +179,30 @@ pub fn fors_pk_from_sig(
         "fors_pk_from_sig expects a FORS_TREE ADRS"
     );
     assert_eq!(sig.len(), params.k as usize);
+    let hasher = TweakableHasher::new(pk_seed);
     let indices = md_to_indices(params, md);
 
-    let mut roots = Vec::with_capacity(params.k as usize);
+    let mut roots_hasher = hasher.start_hash(fors_roots_adrs(adrs));
     let adrs_generator = |height, idx| fors_tree_adrs(adrs, height, idx);
     for i in 0..params.k as u32 {
         let tree_sig = &sig[i as usize];
         assert_eq!(tree_sig.auth.len(), params.a as usize);
 
         let leaf_idx = i * params.t + indices[i as usize];
-        let leaf = fors_leaf(pk_seed, adrs, &tree_sig.sk, leaf_idx);
-        let root = compute_root_from_path(leaf, leaf_idx, &tree_sig.auth, pk_seed, adrs_generator);
-        roots.push(root);
+        let leaf = fors_leaf(&hasher, adrs, &tree_sig.sk, leaf_idx);
+        let root = compute_root_from_path_with_hasher(
+            leaf,
+            leaf_idx,
+            &tree_sig.auth,
+            &hasher,
+            adrs_generator,
+        );
+        roots_hasher.update(&root);
     }
 
-    compress_roots(&roots.concat(), pk_seed, adrs)
+    let mut pk = vec![0u8; hasher.n()];
+    hasher.finalize_into(roots_hasher, &mut pk);
+    pk
 }
 
 #[cfg(test)]
@@ -204,10 +215,15 @@ mod tests {
     /// Compute the FORS public key from sk_seed by hashing the k tree roots — mirrors
     /// what a signer would publish, independent of fors_sign/fors_pk_from_sig.
     fn fors_pk_gen(params: &ForsParams, sk_seed: &[u8], pk_seed: &[u8], adrs: Adrs) -> Vec<u8> {
-        let roots: Vec<u8> = (0..params.k as u32)
-            .flat_map(|i| fors_node(params, sk_seed, i, params.a, pk_seed, adrs))
-            .collect();
-        compress_roots(&roots, pk_seed, adrs)
+        let hasher = TweakableHasher::new(pk_seed);
+        let mut roots_hasher = hasher.start_hash(fors_roots_adrs(adrs));
+        for i in 0..params.k as u32 {
+            let root = fors_node(params, sk_seed, i, params.a, &hasher, adrs);
+            roots_hasher.update(&root);
+        }
+        let mut pk = vec![0u8; hasher.n()];
+        hasher.finalize_into(roots_hasher, &mut pk);
+        pk
     }
 
     /// End-to-end roundtrip: keygen → sign → verify, plus a tampered-md negative

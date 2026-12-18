@@ -7,7 +7,11 @@
 //! message; each layer above signs the root of the layer below; the top
 //! layer's root is the SLH-DSA public key root.
 
-use crate::sphincs::xmss::{xmss_node, xmss_pk_from_sig, xmss_sign, XmssParams, XmssSignature};
+use crate::sphincs::hash::TweakableHasher;
+use crate::sphincs::xmss::{
+    xmss_node_with_hasher, xmss_pk_from_sig_with_hasher, xmss_sign_with_hasher, XmssParams,
+    XmssSignature,
+};
 use crate::sphincs::Adrs;
 
 // ------------------------------------------------------------------
@@ -64,8 +68,9 @@ fn advance_indices(idx_tree: &mut u64, idx_leaf: &mut u32, h_prime: u8) {
 
 /// Top-tree root (layer d-1, tree 0). This is the SLH-DSA public key root.
 pub fn ht_pk_root(params: &HypertreeParams, sk_seed: &[u8], pk_seed: &[u8]) -> Vec<u8> {
+    let hasher = TweakableHasher::new(pk_seed);
     let adrs = Adrs::new().with_xmss_height(params.d - 1);
-    xmss_node(&params.xmss, sk_seed, 0, params.xmss.h_prime, pk_seed, adrs)
+    xmss_node_with_hasher(&params.xmss, sk_seed, 0, params.xmss.h_prime, &hasher, adrs)
 }
 
 /// Sign `msg` at the layer-0 leaf identified by `(idx_tree, idx_leaf)`:
@@ -79,17 +84,25 @@ pub fn ht_sign(
     mut idx_tree: u64,
     mut idx_leaf: u32,
 ) -> HypertreeSignature {
+    let hasher = TweakableHasher::new(pk_seed);
     let h_prime = params.xmss.h_prime;
     let mut sigs = Vec::with_capacity(params.d as usize);
     let mut to_sign: Vec<u8> = msg.to_vec();
 
     for j in 0..params.d {
         let adrs = Adrs::new().with_xmss_height(j).with_xmss_index(idx_tree);
-        let sig_j = xmss_sign(&params.xmss, sk_seed, &to_sign, idx_leaf, pk_seed, adrs);
+        let sig_j = xmss_sign_with_hasher(&params.xmss, sk_seed, &to_sign, idx_leaf, &hasher, adrs);
 
         if j < params.d - 1 {
             // Next layer signs the root recovered from this layer's signature.
-            to_sign = xmss_pk_from_sig(&params.xmss, idx_leaf, &sig_j, &to_sign, pk_seed, adrs);
+            to_sign = xmss_pk_from_sig_with_hasher(
+                &params.xmss,
+                idx_leaf,
+                &sig_j,
+                &to_sign,
+                &hasher,
+                adrs,
+            );
             advance_indices(&mut idx_tree, &mut idx_leaf, h_prime);
         }
         sigs.push(sig_j);
@@ -108,20 +121,38 @@ pub fn ht_verify(
     mut idx_tree: u64,
     mut idx_leaf: u32,
 ) -> bool {
-    if sig.xmss.len() != params.d as usize {
+    let n = params.xmss.wots.n as usize;
+    let num_wots_elems = params.xmss.wots.num_elements() as usize;
+    let h_prime = params.xmss.h_prime;
+
+    if pk_seed.len() != n
+        || pk_root.len() != n
+        || msg.len() != n
+        || sig.xmss.len() != params.d as usize
+    {
         return false;
     }
-    let h_prime = params.xmss.h_prime;
+    for xmss_sig in &sig.xmss {
+        if xmss_sig.wots.as_slice().len() != num_wots_elems
+            || xmss_sig.wots.as_slice().iter().any(|c| c.len() != n)
+            || xmss_sig.auth.len() != h_prime as usize
+            || xmss_sig.auth.iter().any(|node| node.len() != n)
+        {
+            return false;
+        }
+    }
+
+    let hasher = TweakableHasher::new(pk_seed);
     let mut node: Vec<u8> = msg.to_vec();
 
     for j in 0..params.d {
         let adrs = Adrs::new().with_xmss_height(j).with_xmss_index(idx_tree);
-        node = xmss_pk_from_sig(
+        node = xmss_pk_from_sig_with_hasher(
             &params.xmss,
             idx_leaf,
             &sig.xmss[j as usize],
             &node,
-            pk_seed,
+            &hasher,
             adrs,
         );
         if j < params.d - 1 {
@@ -215,5 +246,111 @@ mod tests {
     #[test]
     fn test_ht_256f() {
         run_e2e(&FIPS_256F);
+    }
+
+    #[test]
+    fn test_ht_verify_rejects_malformed_inputs_without_panicking() {
+        use crate::sphincs::winternitz_ots::WotsSignature;
+
+        let p = &FIPS_128F;
+        let params = HypertreeParams::new(
+            p.d,
+            XmssParams {
+                h_prime: p.h_prime,
+                wots: WotsParams::new(p.n, p.lg_w),
+            },
+        );
+        let n = p.n as usize;
+        let pk_seed = vec![0xA0u8; n];
+        let sk_seed = vec![0x50u8; n];
+        let msg = vec![0x10u8; n];
+        let pk_root = ht_pk_root(&params, &sk_seed, &pk_seed);
+        let valid_sig = ht_sign(&params, &sk_seed, &pk_seed, &msg, 0, 0);
+        assert!(ht_verify(
+            &params, &pk_seed, &pk_root, &msg, &valid_sig, 0, 0
+        ));
+
+        // Wrong msg / pk_root / pk_seed length
+        assert!(!ht_verify(
+            &params,
+            &pk_seed,
+            &pk_root,
+            &msg[..n - 1],
+            &valid_sig,
+            0,
+            0
+        ));
+        assert!(!ht_verify(
+            &params,
+            &pk_seed,
+            &pk_root[..n - 1],
+            &msg,
+            &valid_sig,
+            0,
+            0
+        ));
+        assert!(!ht_verify(
+            &params,
+            &pk_seed[..n - 1],
+            &pk_root,
+            &msg,
+            &valid_sig,
+            0,
+            0
+        ));
+
+        // Truncated auth path in an XMSS layer
+        let mut bad_auth_len = ht_sign(&params, &sk_seed, &pk_seed, &msg, 0, 0);
+        bad_auth_len.xmss[0].auth.pop();
+        assert!(!ht_verify(
+            &params,
+            &pk_seed,
+            &pk_root,
+            &msg,
+            &bad_auth_len,
+            0,
+            0
+        ));
+
+        // Wrong auth node byte length
+        let mut bad_auth_node = ht_sign(&params, &sk_seed, &pk_seed, &msg, 0, 0);
+        bad_auth_node.xmss[0].auth[0].pop();
+        assert!(!ht_verify(
+            &params,
+            &pk_seed,
+            &pk_root,
+            &msg,
+            &bad_auth_node,
+            0,
+            0
+        ));
+
+        // Wrong WOTS chain count
+        let mut bad_wots_len = ht_sign(&params, &sk_seed, &pk_seed, &msg, 0, 0);
+        bad_wots_len.xmss[0].wots = WotsSignature::from_chains(vec![]);
+        assert!(!ht_verify(
+            &params,
+            &pk_seed,
+            &pk_root,
+            &msg,
+            &bad_wots_len,
+            0,
+            0
+        ));
+
+        // Wrong WOTS element byte length
+        let mut bad_wots_elem = ht_sign(&params, &sk_seed, &pk_seed, &msg, 0, 0);
+        let mut chains = bad_wots_elem.xmss[0].wots.as_slice().to_vec();
+        chains[0].pop();
+        bad_wots_elem.xmss[0].wots = WotsSignature::from_chains(chains);
+        assert!(!ht_verify(
+            &params,
+            &pk_seed,
+            &pk_root,
+            &msg,
+            &bad_wots_elem,
+            0,
+            0
+        ));
     }
 }
