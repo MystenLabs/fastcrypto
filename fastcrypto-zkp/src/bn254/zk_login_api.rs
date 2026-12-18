@@ -35,6 +35,9 @@ static GLOBAL_VERIFYING_KEY: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(globa
 /// Corresponding to proofs generated from prover-dev. Used in devnet or other envs.
 static INSECURE_VERIFYING_KEY: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(insecure_pvk);
 
+/// V2 verifying key produced from ceremony. Secure to use for mainnet and testnet.
+static GLOBAL_VERIFYING_KEY_V2: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(global_pvk_v2);
+
 /// V2 verifying key for test environments.
 static INSECURE_VERIFYING_KEY_V2: Lazy<PreparedVerifyingKey<Bn254>> = Lazy::new(insecure_pvk_v2);
 
@@ -316,6 +319,146 @@ fn global_pvk() -> PreparedVerifyingKey<Bn254> {
     PreparedVerifyingKey::from(vk)
 }
 
+/// Load the V2 production verifying key from `binaries/prod/v2/zkLogin.vkey` in
+/// `MystenLabs/zklogin-circuits` at `1a3c3672`.
+fn global_pvk_v2() -> PreparedVerifyingKey<Bn254> {
+    // Convert the Circom G1/G2/GT to arkworks G1/G2/GT
+    let vk_alpha_1 = g1_affine_from_str_projective(&vec![
+        Bn254FqElement::from_str(
+            "14032698080097356607422598405685095634801862637622836217980596333445708045456",
+        )
+        .unwrap(),
+        Bn254FqElement::from_str(
+            "6546149138077240592388503076513762520678104224161290363273770031374315024795",
+        )
+        .unwrap(),
+        Bn254FqElement::from_str("1").unwrap(),
+    ])
+    .unwrap();
+    let vk_beta_2 = g2_affine_from_str_projective(&vec![
+        vec![
+            Bn254FqElement::from_str(
+                "16900624493650185172610667488676451414499474703243683745073873989618765147095",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "1708220563857759756786186190600297623871868293686824918934736065755332333695",
+            )
+            .unwrap(),
+        ],
+        vec![
+            Bn254FqElement::from_str(
+                "8967458813288509518570007981732918222091081790382629525095251632339680261725",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "20959708962295256097766648625866308919727417374145274487653174699538027076091",
+            )
+            .unwrap(),
+        ],
+        vec![
+            Bn254FqElement::from_str("1").unwrap(),
+            Bn254FqElement::from_str("0").unwrap(),
+        ],
+    ])
+    .unwrap();
+    let vk_gamma_2 = g2_affine_from_str_projective(&vec![
+        vec![
+            Bn254FqElement::from_str(
+                "10857046999023057135944570762232829481370756359578518086990519993285655852781",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "11559732032986387107991004021392285783925812861821192530917403151452391805634",
+            )
+            .unwrap(),
+        ],
+        vec![
+            Bn254FqElement::from_str(
+                "8495653923123431417604973247489272438418190587263600148770280649306958101930",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "4082367875863433681332203403145435568316851327593401208105741076214120093531",
+            )
+            .unwrap(),
+        ],
+        vec![
+            Bn254FqElement::from_str("1").unwrap(),
+            Bn254FqElement::from_str("0").unwrap(),
+        ],
+    ])
+    .unwrap();
+    let vk_delta_2 = g2_affine_from_str_projective(&vec![
+        vec![
+            Bn254FqElement::from_str(
+                "1143663938451628348306498506340900203477930394817403086543900506471788650263",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "7964588780498754852380174681691759950606656144267769112359426974252101905680",
+            )
+            .unwrap(),
+        ],
+        vec![
+            Bn254FqElement::from_str(
+                "4347637981626923182737300258358320941720847386778983683295268222036806455046",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "14544045703264110021756116040165201398594414778570877784885131607306728505596",
+            )
+            .unwrap(),
+        ],
+        vec![
+            Bn254FqElement::from_str("1").unwrap(),
+            Bn254FqElement::from_str("0").unwrap(),
+        ],
+    ])
+    .unwrap();
+
+    // Create a vector of G1Affine elements from the IC
+    let mut vk_gamma_abc_g1 = Vec::new();
+    for e in [
+        vec![
+            Bn254FqElement::from_str(
+                "21302313359837221443981539836072701451740227300838700879712536464475411989014",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "21878238618222908306165717767643340701380333079801273890876969504241451220070",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str("1").unwrap(),
+        ],
+        vec![
+            Bn254FqElement::from_str(
+                "5097569736697525343786062493376173135921372304573505054730829714247148498133",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str(
+                "17809979685775863698051141615019077644309234965757532422623540531404175573242",
+            )
+            .unwrap(),
+            Bn254FqElement::from_str("1").unwrap(),
+        ],
+    ] {
+        let g1 = g1_affine_from_str_projective(&e).unwrap();
+        vk_gamma_abc_g1.push(g1);
+    }
+
+    let vk = VerifyingKey {
+        alpha_g1: vk_alpha_1,
+        beta_g2: vk_beta_2,
+        gamma_g2: vk_gamma_2,
+        delta_g2: vk_delta_2,
+        gamma_abc_g1: vk_gamma_abc_g1,
+    };
+
+    // Convert the verifying key into the prepared form.
+    PreparedVerifyingKey::from(vk)
+}
+
 /// Load the V2 development verifying key from `zkLogin.vkey` at `0702bf6`.
 fn insecure_pvk_v2() -> PreparedVerifyingKey<Bn254> {
     // Convert the Circom G1/G2/GT to arkworks G1/G2/GT
@@ -541,8 +684,8 @@ pub enum CircuitVersion {
 }
 
 const V1_MAX_EXT_ISS_LEN: u16 = 165;
-// V2 values must match circuits/zkLogin.circom in zklogin-circuits.
-// Source: MystenLabs/zklogin-circuits@98f83f08ef018ffe1ec4f606a4b3db82d4dbba7b.
+// V2 values must match circuits-v2/zkLogin.circom in zklogin-circuits.
+// Source: MystenLabs/zklogin-circuits@0c3b6ec047e03624ca9e9cebfd86f35f02836130.
 const V2_MAX_EXT_ISS_LEN: u16 = 174;
 const V2_MAX_HEADER_LEN: u16 = 317;
 
@@ -587,8 +730,7 @@ pub fn verify_zk_login_proof_with_fixed_vk(
     let vk = match (usage, version) {
         (ZkLoginEnv::Prod, CircuitVersion::V1) => &GLOBAL_VERIFYING_KEY,
         (ZkLoginEnv::Test, CircuitVersion::V1) => &INSECURE_VERIFYING_KEY,
-        // TODO: Add GLOBAL_VERIFYING_KEY_V2.
-        (ZkLoginEnv::Prod, CircuitVersion::V2) => return Ok(false),
+        (ZkLoginEnv::Prod, CircuitVersion::V2) => &GLOBAL_VERIFYING_KEY_V2,
         (ZkLoginEnv::Test, CircuitVersion::V2) => &INSECURE_VERIFYING_KEY_V2,
     };
 
