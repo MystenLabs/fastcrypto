@@ -23,6 +23,40 @@ const MAX_KEY_CLAIM_NAME_LENGTH: u16 = 32;
 const MAX_KEY_CLAIM_VALUE_LENGTH: u16 = 115;
 const MAX_AUD_VALUE_LENGTH: u16 = 145;
 
+/// Derive the 32-byte SHA-256 address seed for zkLogin V2.
+///
+/// Each string input is prefixed with its byte length as a big-endian `u16`, followed by the
+/// 16-byte salt left-padded with 16 zero bytes to 32 bytes.
+pub fn gen_address_seed_v2(
+    salt: &[u8; 16],
+    name: &str,
+    value: &str,
+    aud: &str,
+) -> FastCryptoResult<[u8; 32]> {
+    let name_bytes = name.as_bytes();
+    let value_bytes = value.as_bytes();
+    let aud_bytes = aud.as_bytes();
+    if name_bytes.is_empty()
+        || name_bytes.len() > V2_MAX_KC_NAME_LEN
+        || value_bytes.is_empty()
+        || value_bytes.len() > V2_MAX_KC_VALUE_LEN
+        || aud_bytes.is_empty()
+        || aud_bytes.len() > V2_MAX_AUD_VALUE_LEN
+    {
+        return Err(FastCryptoError::InvalidInput);
+    }
+
+    let mut hasher = Sha256::default();
+    for field in [name_bytes, value_bytes, aud_bytes] {
+        let len = u16::try_from(field.len()).map_err(|_| FastCryptoError::InvalidInput)?;
+        hasher.update(len.to_be_bytes());
+        hasher.update(field);
+    }
+    hasher.update([0u8; 16]);
+    hasher.update(salt);
+    Ok(hasher.finalize().digest)
+}
+
 /// Calculate the Sui address based on address seed and address params.
 pub fn get_zk_login_address(
     address_seed: &Bn254FrElement,
@@ -244,6 +278,7 @@ pub async fn get_proof(
     Ok(get_proof_response)
 }
 
+const V2_MAX_KC_NAME_LEN: usize = 36;
 const V2_MAX_KC_VALUE_LEN: usize = 128;
 const V2_MAX_AUD_VALUE_LEN: usize = 173;
 
