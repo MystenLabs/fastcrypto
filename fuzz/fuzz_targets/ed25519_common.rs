@@ -4,7 +4,7 @@
 // THIS FILE IS AI-ONLY
 
 //! Shared by the Ed25519 fuzz targets: attacker-chosen inputs, the small-order encodings, and an
-//! independent ZIP215 verifier and RFC 8032 signer written on curve25519-dalek 4 (ed25519-consensus
+//! independent ZIP215 verifier and RFC 8032 signer written on curve25519-dalek (ed25519-consensus
 //! uses the curve25519-dalek-ng fork).
 
 #![allow(dead_code)]
