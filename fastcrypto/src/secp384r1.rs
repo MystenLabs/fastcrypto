@@ -37,13 +37,14 @@ use crate::{
     },
 };
 use fastcrypto_derive::{SilentDebug, SilentDisplay};
-use p384::ecdsa::signature::{Signer as _, Verifier as _};
+use p384::ecdsa::signature::Signer as _;
 use p384::ecdsa::{
     Signature as ExternalSignature, SigningKey as ExternalSecretKey,
     VerifyingKey as ExternalPublicKey,
 };
 use p384::elliptic_curve::group::GroupEncoding;
 use p384::elliptic_curve::scalar::IsHigh;
+use sha2::{Digest, Sha384};
 use std::fmt::{self, Debug};
 use std::str::FromStr;
 use zeroize::Zeroizing;
@@ -161,7 +162,8 @@ impl Secp384r1PublicKey {
         ) {
             (Ok(pubkey), Ok(sig))
                 if (accept_high_s || !bool::from(sig.s().is_high()))
-                    && pubkey.verify(msg, &sig).is_ok() =>
+                    && msm::verify_prehash(pubkey.as_affine(), &Sha384::digest(msg), &sig)
+                        .is_ok() =>
             {
                 Ok(())
             }
@@ -344,5 +346,58 @@ impl Signer<Secp384r1Signature> for Secp384r1KeyPair {
         let mut bytes = [0; SECP384R1_SIGNATURE_LENGTH];
         bytes.copy_from_slice(&sig.normalize_s().unwrap_or(sig).to_bytes());
         Secp384r1Signature(bytes)
+    }
+}
+
+/// ECDSA verification with a precomputed table for the generator and Straus' method for
+/// u1 * G + u2 * Q, which p384 computes as two separate constant-time multiplications. All inputs
+/// to verification are public, so the multiplication does not need to be constant time.
+mod msm {
+    use crate::error::FastCryptoError;
+    use crate::groups::multiplier::windowed::WindowedScalarMultiplier;
+    use crate::groups::multiplier::ScalarMultiplier;
+    use lazy_static::lazy_static;
+    use p384::ecdsa::Signature;
+    use p384::elliptic_curve::ops::Invert;
+    use p384::elliptic_curve::ops::Reduce;
+    use p384::elliptic_curve::point::AffineCoordinates;
+    use p384::{AffinePoint, FieldBytes, ProjectivePoint, Scalar, U384};
+
+    /// The number of precomputed multiples of the generator. This is the value used for secp256r1.
+    const PRECOMPUTED_POINTS: usize = 256;
+
+    /// The window width for the public key. This is about log2(sqrt(384)) + 1.
+    const SLIDING_WINDOW_WIDTH: usize = 5;
+
+    lazy_static! {
+        static ref MULTIPLIER: WindowedScalarMultiplier<ProjectivePoint, Scalar, PRECOMPUTED_POINTS, SLIDING_WINDOW_WIDTH> =
+            WindowedScalarMultiplier::new(ProjectivePoint::GENERATOR, ProjectivePoint::IDENTITY);
+    }
+
+    /// The same steps as `verify_prehashed` in ecdsa-0.16.9/src/hazmat.rs. The digest is 48 bytes,
+    /// the size of the field, so bits2field leaves it unchanged.
+    pub(super) fn verify_prehash(
+        q: &AffinePoint,
+        digest: &FieldBytes,
+        sig: &Signature,
+    ) -> Result<(), FastCryptoError> {
+        let z = <Scalar as Reduce<U384>>::reduce_bytes(digest);
+        // r and s are non-zero, which Signature::from_slice checks.
+        let (r, s) = sig.split_scalars();
+        let s_inv = *s.invert_vartime();
+        let u1 = z * s_inv;
+        let u2 = *r * s_inv;
+        let x = MULTIPLIER
+            .two_scalar_mul(&u1, &ProjectivePoint::from(*q), &u2)
+            .to_affine();
+        // The identity has no x-coordinate. SEC 1, section 4.1.4, step 5.
+        if bool::from(x.is_identity()) {
+            return Err(FastCryptoError::InvalidSignature);
+        }
+        if <Scalar as Reduce<U384>>::reduce_bytes(&x.x()) == *r {
+            Ok(())
+        } else {
+            Err(FastCryptoError::InvalidSignature)
+        }
     }
 }
