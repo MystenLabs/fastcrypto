@@ -77,6 +77,9 @@ smart-contract vaults rather than the native transaction path.
 - A malformed public key is rejected when it is decoded, and a malformed signature when it
   is verified.
 - Signing is not deterministic, so two signatures of the same message differ.
+- A key pair decodes its private key for each signature. To sign many messages with one key,
+  use `FNDSA512PooledSigner`, which threads can share. It keeps one decoded key of 59 kB for
+  each signature that is made at the same time, until it is dropped.
 - Signing and private key decoding each use about 190 kB of stack in a release build, and up
   to 510 kB in a debug build.
 
@@ -90,12 +93,13 @@ Sizes:
 
 Benchmarks, measured on an Apple M1 Pro:
 
-|                      | FN-DSA-512 |
-| -------------------- | ---------- |
-| Sign                 | 210 µs     |
-| Verify               | 16 µs      |
-| Key generation       | 3.6 ms     |
-| Private key decoding | 57 µs      |
+|                                  | FN-DSA-512 |
+| -------------------------------- | ---------- |
+| Sign                             | 210 µs     |
+| Sign with `FNDSA512PooledSigner` | 160 µs     |
+| Verify                           | 16 µs      |
+| Key generation                   | 3.6 ms     |
+| Private key decoding             | 57 µs      |
 
 ## Testing
 

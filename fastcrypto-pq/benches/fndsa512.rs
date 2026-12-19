@@ -9,7 +9,9 @@ mod fndsa512_benches {
     use criterion::*;
     use fastcrypto::hash::{Blake2b256, HashFunction};
     use fastcrypto::traits::{KeyPair, Signer, VerifyingKey};
-    use fastcrypto_pq::fndsa512::{FNDSA512KeyPair, FNDSA512PublicKey, FNDSA512Signature};
+    use fastcrypto_pq::fndsa512::{
+        FNDSA512KeyPair, FNDSA512PooledSigner, FNDSA512PublicKey, FNDSA512Signature,
+    };
     use rand::{prelude::ThreadRng, thread_rng};
 
     fn sign(c: &mut Criterion) {
@@ -17,9 +19,11 @@ mod fndsa512_benches {
         let msg = Blake2b256::digest(b"Hello, world!").to_vec();
         let mut csprng: ThreadRng = thread_rng();
         let keypair = FNDSA512KeyPair::generate(&mut csprng);
+        let pooled = FNDSA512PooledSigner::from(keypair.copy());
 
         let mut group: BenchmarkGroup<_> = c.benchmark_group("Sign");
-        group.bench_function("FNDSA512", move |b| b.iter(|| keypair.sign(&msg)));
+        group.bench_function("FNDSA512", |b| b.iter(|| keypair.sign(&msg)));
+        group.bench_function("FNDSA512 pooled", |b| b.iter(|| pooled.sign(&msg)));
     }
 
     fn verify(c: &mut Criterion) {
