@@ -455,7 +455,7 @@ impl JWK {
     }
 
     /// Decode a canonical RSA modulus with a V2 bit length of 2048–8192 in 32-bit steps.
-    pub(super) fn decode_modulus_v2(&self) -> FastCryptoResult<Vec<u8>> {
+    pub fn decode_modulus_v2(&self) -> FastCryptoResult<Vec<u8>> {
         let modulus = self.decode_modulus()?;
         let max_len = usize::from(CircuitVersion::V2.config().max_rsa_bits / 8);
         if !(256..=max_len).contains(&modulus.len())
