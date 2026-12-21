@@ -29,7 +29,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_with::{DeserializeAs, IfIsHumanReadable, Same, SerializeAs};
+use serde_with::{DeserializeAs, IfIsHumanReadable, SerializeAs};
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::collections::HashMap;
 use std::error::Error;
@@ -684,7 +684,8 @@ impl ZkLoginInputs {
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZkLoginInputsV2 {
-    /// A 128-byte compressed proof, represented in JSON as "0x" followed by 256 hex characters.
+    /// The curve flag and the compressed proof, represented in JSON as "0x" followed by hex.
+    /// A BN254 proof is 129 bytes.
     #[schemars(with = "String")]
     #[serde(rename = "compressedProof")]
     proof: ZkLoginProofV2,
@@ -817,8 +818,9 @@ impl ZkLoginProof {
     }
 }
 
-/// A V2 Groth16 proof in the 128-byte arkworks compressed form.
-/// JSON uses "0x" followed by 256 hex characters. BCS uses the bytes, with no length prefix.
+/// A V2 Groth16 proof: a 1-byte curve flag, then the proof in the arkworks compressed form.
+/// The verifier selects the curve from the flag. Clients pass the bytes through.
+/// JSON uses "0x" followed by hex. BCS uses a byte vector with a length prefix.
 /// As in V1, decoding does only cheap checks. Verification does the subgroup check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZkLoginProofV2(Proof<Bn254>);
@@ -827,46 +829,55 @@ pub struct ZkLoginProofV2(Proof<Bn254>);
 impl Eq for ZkLoginProofV2 {}
 
 impl ZkLoginProofV2 {
-    /// The length of a compressed BN254 Groth16 proof: G1 (32) + G2 (64) + G1 (32).
-    pub const BYTE_LENGTH: usize = 128;
+    /// The curve flag of a BN254 proof. The zkLogin prover uses the same value.
+    pub const CURVE_FLAG_BN254: u8 = 0x00;
 
-    /// Decode the arkworks compressed form.
-    /// Reject a point that is not on the curve. Do not do the subgroup check.
-    /// Reject a non-canonical encoding. Each proof must have only one byte form.
-    pub fn from_bytes(bytes: &[u8; Self::BYTE_LENGTH]) -> FastCryptoResult<Self> {
+    /// The length of the curve flag and a compressed BN254 Groth16 proof:
+    /// flag (1) + G1 (32) + G2 (64) + G1 (32).
+    pub const BYTE_LENGTH: usize = 1 + 128;
+
+    /// Decode the curve flag and the arkworks compressed form.
+    /// Reject a curve flag other than BN254, and a point that is not on the curve.
+    /// Do not do the subgroup check. Reject a non-canonical encoding.
+    pub fn from_bytes(bytes: &[u8]) -> FastCryptoResult<Self> {
+        if bytes.len() != Self::BYTE_LENGTH || bytes[0] != Self::CURVE_FLAG_BN254 {
+            return Err(FastCryptoError::InvalidInput);
+        }
         // Decompression computes y from x. Thus, each point is on its curve.
-        let proof = Proof::<Bn254>::deserialize_compressed_unchecked(&bytes[..])
+        let proof = Proof::<Bn254>::deserialize_compressed_unchecked(&bytes[1..])
             .map_err(|_| FastCryptoError::InvalidInput)?;
         let proof = ZkLoginProofV2(proof);
-        if proof.to_bytes() != *bytes {
+        // Each proof must have only one byte form.
+        if proof.to_bytes()[..] != *bytes {
             return Err(FastCryptoError::InvalidInput);
         }
         Ok(proof)
     }
 
-    /// Encode the proof in the arkworks compressed form.
+    /// Encode the curve flag and the proof in the arkworks compressed form.
     fn to_bytes(&self) -> [u8; Self::BYTE_LENGTH] {
         let mut bytes = [0u8; Self::BYTE_LENGTH];
+        bytes[0] = Self::CURVE_FLAG_BN254;
         self.0
-            .serialize_compressed(&mut bytes[..])
+            .serialize_compressed(&mut bytes[1..])
             .expect("A compressed proof is 128 bytes");
         bytes
     }
 }
 
-/// Hex in JSON. Fixed-length bytes in BCS.
-type ProofBytesAs =
-    IfIsHumanReadable<fastcrypto::encoding::Hex, [Same; ZkLoginProofV2::BYTE_LENGTH]>;
+/// Hex in JSON. A byte vector with a length prefix in BCS.
+/// A later curve can use a different length with the same BCS layout.
+type ProofBytesAs = IfIsHumanReadable<fastcrypto::encoding::Hex>;
 
 impl Serialize for ZkLoginProofV2 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ProofBytesAs::serialize_as(&self.to_bytes(), serializer)
+        ProofBytesAs::serialize_as(&self.to_bytes().to_vec(), serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for ZkLoginProofV2 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let bytes: [u8; Self::BYTE_LENGTH] = ProofBytesAs::deserialize_as(deserializer)?;
+        let bytes: Vec<u8> = ProofBytesAs::deserialize_as(deserializer)?;
         Self::from_bytes(&bytes).map_err(serde::de::Error::custom)
     }
 }

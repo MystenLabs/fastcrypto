@@ -688,7 +688,7 @@ fn test_parse_v2_ext_iss() {
 fn test_v2_inputs_use_extended_issuer_wire_format() {
     let seed_hex = "0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b";
     let json = r#"{
-        "compressedProof":"0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e",
+        "compressedProof":"0x0019c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e",
         "extIssAscii":"\"iss\":\"https://issuer.example\",",
         "headerJson":"{\"alg\":\"RS256\",\"kid\":\"key\"}",
         "addressSeedSha256":"0xcaffb21b7c12688e53c35f7466517bffe25060520ec2f6be90c6871b687ab64b"
@@ -815,7 +815,7 @@ fn test_bitarray_to_bytearray() {
 
 /// Captured from prover-dev /v2 with a BLAKE2b key commitment and max epoch 10.
 /// The JWT came from jwt-tester with its 8192-bit key `sui-key-id-8192`.
-const DEV_V2_PROVER_RESPONSE: &str = r##"{"compressedProof":"0xc3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a41070523080a2c6c0cd485d80bd860c2691ba919ed34ad94f1a9370d09b105ac","extIssAscii":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerJson":"{\"kid\":\"sui-key-id-8192\",\"typ\":\"JWT\",\"alg\":\"RS256\"}","addressSeedSha256":"0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7"}"##;
+const DEV_V2_PROVER_RESPONSE: &str = r##"{"compressedProof":"0x00c3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a41070523080a2c6c0cd485d80bd860c2691ba919ed34ad94f1a9370d09b105ac","extIssAscii":"\"iss\":\"https://jwt-tester.mystenlabs.com\",","headerJson":"{\"kid\":\"sui-key-id-8192\",\"typ\":\"JWT\",\"alg\":\"RS256\"}","addressSeedSha256":"0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7"}"##;
 
 #[test]
 fn test_v2_proof_points_wire_formats() {
@@ -825,6 +825,7 @@ fn test_v2_proof_points_wire_formats() {
     // The compressed form is fixed. A change here breaks the V2 wire format.
     // Each coordinate is little-endian. The top bit is set if y is the larger of y and -y.
     let expected = concat!(
+        "00",                                                               // curve flag: BN254
         "c3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8", // a.x
         "e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707", // b.x.c0
         "fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a", // b.x.c1
@@ -836,11 +837,13 @@ fn test_v2_proof_points_wire_formats() {
     let json = serde_json::to_value(&input).unwrap();
     assert_eq!(json["compressedProof"], format!("0x{expected}"));
 
-    // BCS starts with the 128 compressed bytes, with no length prefix.
+    // BCS starts with the length prefix ULEB128(129) = 0x81 0x01, then the proof bytes.
     let bytes = bcs::to_bytes(&input).unwrap();
-    assert_eq!(bytes[..ZkLoginProofV2::BYTE_LENGTH], proof.to_bytes());
+    assert_eq!(bytes[..2], [0x81, 0x01]);
+    assert_eq!(bytes[2..2 + ZkLoginProofV2::BYTE_LENGTH], proof.to_bytes());
     // BCS holds the decoded header. It holds the address seed as 32 raw bytes, with no prefix.
-    let expected_len = ZkLoginProofV2::BYTE_LENGTH
+    let expected_len = 2
+        + ZkLoginProofV2::BYTE_LENGTH
         + 1
         + input.ext_iss_ascii.len()
         + 1
@@ -858,36 +861,41 @@ fn test_v2_compressed_proof_rejects_bad_encodings() {
     let good = input.proof.to_bytes();
     assert!(ZkLoginProofV2::from_bytes(&good).is_ok());
 
+    // The point tests below change the proof after the 1-byte curve flag.
     // The x coordinate of `a` is not less than the field modulus.
     let mut bad = good;
-    bad[..31].fill(0xff);
-    bad[31] = 0x3f;
+    let proof = &mut bad[1..];
+    proof[..31].fill(0xff);
+    proof[31] = 0x3f;
     assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
 
     // The infinity flag with a nonzero x coordinate is not canonical (for a, b, and c).
     for range in [0..32, 32..96, 96..128] {
         let mut bad = good;
+        let proof = &mut bad[1..];
         let last = range.end - 1;
-        bad[last] |= 0x40;
-        bad[last] &= !0x80;
+        proof[last] |= 0x40;
+        proof[last] &= !0x80;
         assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "{range:?}");
     }
 
     // Both infinity and y-sign flags set (0xc0) on an otherwise zero point is not canonical.
     for last in [31, 95, 127] {
         let mut bad = [0u8; ZkLoginProofV2::BYTE_LENGTH];
-        bad[31] = 0x40;
-        bad[95] = 0x40;
-        bad[127] = 0x40;
-        bad[last] = 0xc0;
+        let proof = &mut bad[1..];
+        proof[31] = 0x40;
+        proof[95] = 0x40;
+        proof[127] = 0x40;
+        proof[last] = 0xc0;
         assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "last={last}");
     }
 
     // Out-of-field coordinates for b.x.c0, b.x.c1, and c.x are rejected.
     for start in [32, 64, 96] {
         let mut bad = good;
-        bad[start..start + 31].fill(0xff);
-        bad[start + 31] = 0x3f;
+        let proof = &mut bad[1..];
+        proof[start..start + 31].fill(0xff);
+        proof[start + 31] = 0x3f;
         assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "start={start}");
     }
 
@@ -898,26 +906,48 @@ fn test_v2_compressed_proof_rejects_bad_encodings() {
         })
         .unwrap();
     let mut bad = good;
-    bad[..32].fill(0);
-    bad[..8].copy_from_slice(&off_curve_x.to_le_bytes());
+    let proof = &mut bad[1..];
+    proof[..32].fill(0);
+    proof[..8].copy_from_slice(&off_curve_x.to_le_bytes());
     assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
+
+    // A curve flag other than BN254 is rejected.
+    for flag in [0x01, 0xff] {
+        let mut bad = good;
+        bad[0] = flag;
+        assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "flag={flag}");
+    }
+
+    // A proof without the curve flag, with an extra byte, or with no bytes is rejected.
+    let without_flag = &good[1..];
+    let with_extra_byte = [&good[..], &[0]].concat();
+    assert!(ZkLoginProofV2::from_bytes(without_flag).is_err());
+    assert!(ZkLoginProofV2::from_bytes(&with_extra_byte).is_err());
+    assert!(ZkLoginProofV2::from_bytes(&[]).is_err());
 
     // Malformed JSON hex strings are rejected.
     for bad_hex in [
         "\"0x00\"",
         &format!("\"0x{}\"", "zz".repeat(ZkLoginProofV2::BYTE_LENGTH)),
+        &format!("\"0x{}\"", Hex::encode(without_flag)),
     ] {
         assert!(serde_json::from_str::<ZkLoginProofV2>(bad_hex).is_err());
     }
 
-    // BCS accepts exactly 128 bytes.
+    // BCS holds the length prefix ULEB128(129) = 0x81 0x01, then the proof bytes.
     let bytes = bcs::to_bytes(&input.proof).unwrap();
-    assert_eq!(bytes, good);
+    assert_eq!(bytes[..2], [0x81, 0x01]);
+    assert_eq!(bytes[2..], good);
     assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes).is_ok());
-    assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes[..ZkLoginProofV2::BYTE_LENGTH - 1]).is_err());
+    assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes[..bytes.len() - 1]).is_err());
     let mut long = bytes.clone();
     long.push(0);
     assert!(bcs::from_bytes::<ZkLoginProofV2>(&long).is_err());
+    // BCS rejects a byte vector of the wrong length.
+    for wrong in [without_flag.to_vec(), with_extra_byte] {
+        let bytes = bcs::to_bytes(&wrong).unwrap();
+        assert!(bcs::from_bytes::<ZkLoginProofV2>(&bytes).is_err());
+    }
 }
 
 #[test]
@@ -937,8 +967,10 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
     assert!(b.is_on_curve() && !b.is_in_correct_subgroup_assuming_on_curve());
 
     // Decoding accepts the point. The subgroup check rejects it (both directly and via verify).
+    // The proof starts after the 1-byte curve flag.
     let mut bytes = input.proof.to_bytes();
-    b.serialize_compressed(&mut bytes[32..96]).unwrap();
+    let proof = &mut bytes[1..];
+    b.serialize_compressed(&mut proof[32..96]).unwrap();
     input.proof = ZkLoginProofV2::from_bytes(&bytes).unwrap();
     assert!(input.get_proof().is_err());
 
@@ -968,9 +1000,10 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
 
     // An all-infinity proof passes decoding and subgroup checks, but fails pairing verification.
     let mut inf_bytes = [0u8; ZkLoginProofV2::BYTE_LENGTH];
-    inf_bytes[31] = 0x40;
-    inf_bytes[95] = 0x40;
-    inf_bytes[127] = 0x40;
+    let proof = &mut inf_bytes[1..];
+    proof[31] = 0x40;
+    proof[95] = 0x40;
+    proof[127] = 0x40;
     input.proof = ZkLoginProofV2::from_bytes(&inf_bytes).unwrap();
     assert!(input.get_proof().is_ok());
     assert_eq!(

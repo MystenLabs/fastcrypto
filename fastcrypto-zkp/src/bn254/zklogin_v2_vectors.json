@@ -14,7 +14,7 @@
         "login: expected.headerJson is the decoded JWT header. A verifier encodes it as unpadded base64url for the transcript.",
         "The name of each case says what it tests and why it is in the file.",
         "Optional cases may be skipped. A consumer that runs one must match it or throw an error.",
-        "proofPoints: inputs.proofPoints is the decimal proof from rapidsnark. expected.compressedProof is the 128-byte compressed proof that the prover returns: a || b || c in the arkworks compressed form."
+        "proofPoints: inputs.proofPoints is the decimal proof from rapidsnark. expected.compressedProof is the 129-byte proof that the prover returns: the curve flag (0x00 = BN254), then a || b || c in the arkworks compressed form. Sui selects its verifier from the curve flag. Clients pass the bytes through."
     ],
     "nonce": [
         {
@@ -338,7 +338,7 @@
                 }
             },
             "expected": {
-                "compressedProof": "0x19c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e"
+                "compressedProof": "0x0019c50e259e77ffc7218a9fb5e06a11940a933e219ee2bf25247cd83de8791e08409b40fd251a2a5ea482893e23f37fed4d947b4ce46513816bba15da41f601084df8d0b42bc98ca202fdb6bf1f439e792e2adb451b00f4a72b6f7d1d9c2cfe8b052ec80440cd91ea99d504a8d391d2bd4bd83bf173132dab770a3b91d41add8e"
             }
         },
         {
@@ -369,7 +369,7 @@
                 }
             },
             "expected": {
-                "compressedProof": "0xd3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee744060308b328aa2a1490c3892ae375ba53a257162f1cde012e70edf8fc27435ddc4b2255243646bade3e596dee466e51d40fbe631e55841e085d6ae2bd9a5a01ba0329a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c117"
+                "compressedProof": "0x00d3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee744060308b328aa2a1490c3892ae375ba53a257162f1cde012e70edf8fc27435ddc4b2255243646bade3e596dee466e51d40fbe631e55841e085d6ae2bd9a5a01ba0329a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c117"
             }
         },
         {
@@ -400,7 +400,7 @@
                 }
             },
             "expected": {
-                "compressedProof": "0xd3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee744068308b328aa2a1490c3892ae375ba53a257162f1cde012e70edf8fc27435ddc4b2255243646bade3e596dee466e51d40fbe631e55841e085d6ae2bd9a5a01ba03a9a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c197"
+                "compressedProof": "0x00d3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee744068308b328aa2a1490c3892ae375ba53a257162f1cde012e70edf8fc27435ddc4b2255243646bade3e596dee466e51d40fbe631e55841e085d6ae2bd9a5a01ba03a9a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c197"
             }
         },
         {
@@ -417,7 +417,7 @@
                 }
             },
             "expected": {
-                "compressedProof": "0x0000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000040"
+                "compressedProof": "0x000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000040"
             }
         },
         {
@@ -445,7 +445,7 @@
                 }
             },
             "expected": {
-                "compressedProof": "0xd3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee74406037663395f67581b33effdca76c9428ab850e158dfd94096c6a3a73921e3ac46251ecfb90e2de05cdc1a97265b46f04da0ae5c21c51aebccb59656ae8330b49429a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c117"
+                "compressedProof": "0x00d3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee74406037663395f67581b33effdca76c9428ab850e158dfd94096c6a3a73921e3ac46251ecfb90e2de05cdc1a97265b46f04da0ae5c21c51aebccb59656ae8330b49429a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c117"
             }
         },
         {
@@ -476,7 +476,7 @@
                 }
             },
             "expected": {
-                "compressedProof": "0xd3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee74406037663395f67581b33effdca76c9428ab850e158dfd94096c6a3a73921e3ac46251ecfb90e2de05cdc1a97265b46f04da0ae5c21c51aebccb59656ae8330b494a9a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c117"
+                "compressedProof": "0x00d3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee74406037663395f67581b33effdca76c9428ab850e158dfd94096c6a3a73921e3ac46251ecfb90e2de05cdc1a97265b46f04da0ae5c21c51aebccb59656ae8330b494a9a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c117"
             }
         }
     ]
