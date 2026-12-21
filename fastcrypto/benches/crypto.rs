@@ -10,6 +10,7 @@ mod signature_benches {
     use criterion::*;
     use fastcrypto::secp256k1::Secp256k1KeyPair;
     use fastcrypto::secp256r1::Secp256r1KeyPair;
+    use fastcrypto::secp384r1::Secp384r1KeyPair;
     use fastcrypto::traits::Signer;
     use fastcrypto::traits::{RecoverableSignature, RecoverableSigner};
     use fastcrypto::{
@@ -86,6 +87,7 @@ mod signature_benches {
         verify_single::<bls12381::min_pk::BLS12381KeyPair, _>("BLS12381MinPk", &mut group);
         verify_single::<Secp256k1KeyPair, _>("Secp256k1", &mut group);
         verify_single::<Secp256r1KeyPair, _>("Secp256r1", &mut group);
+        verify_single::<Secp384r1KeyPair, _>("Secp384r1", &mut group);
         recover_single::<Secp256k1KeyPair, _>("Secp256k1 recoverable", &mut group);
         recover_single::<Secp256r1KeyPair, _>("Secp256r1 recoverable", &mut group);
     }
