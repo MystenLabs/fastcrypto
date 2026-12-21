@@ -684,8 +684,8 @@ impl ZkLoginInputs {
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZkLoginInputsV2 {
-    /// The curve flag and the compressed proof, represented in JSON as "0x" followed by hex.
-    /// A BN254 proof is 129 bytes.
+    /// The proof scheme flag and the compressed proof, represented in JSON as "0x" followed by hex.
+    /// A Groth16 proof on BN254 is 129 bytes.
     #[schemars(with = "String")]
     #[serde(rename = "compressedProof")]
     proof: ZkLoginProofV2,
@@ -818,8 +818,9 @@ impl ZkLoginProof {
     }
 }
 
-/// A V2 Groth16 proof: a 1-byte curve flag, then the proof in the arkworks compressed form.
-/// The verifier selects the curve from the flag. Clients pass the bytes through.
+/// A V2 proof: a 1-byte proof scheme flag, then a Groth16 proof in the arkworks compressed form.
+/// The flag names the proof system and the curve. Sui selects the verifier from the flag.
+/// Clients pass the bytes through.
 /// JSON uses "0x" followed by hex. BCS uses a byte vector with a length prefix.
 /// As in V1, decoding does only cheap checks. Verification does the subgroup check.
 #[derive(Debug, Clone, PartialEq)]
@@ -829,18 +830,18 @@ pub struct ZkLoginProofV2(Proof<Bn254>);
 impl Eq for ZkLoginProofV2 {}
 
 impl ZkLoginProofV2 {
-    /// The curve flag of a BN254 proof. The zkLogin prover uses the same value.
-    pub const CURVE_FLAG_BN254: u8 = 0x00;
+    /// The proof scheme flag of a Groth16 proof on BN254. The zkLogin prover uses the same value.
+    pub const PROOF_SCHEME_GROTH16_BN254: u8 = 0x00;
 
-    /// The length of the curve flag and a compressed BN254 Groth16 proof:
+    /// The length of the proof scheme flag and a compressed BN254 Groth16 proof:
     /// flag (1) + G1 (32) + G2 (64) + G1 (32).
     pub const BYTE_LENGTH: usize = 1 + 128;
 
-    /// Decode the curve flag and the arkworks compressed form.
-    /// Reject a curve flag other than BN254, and a point that is not on the curve.
+    /// Decode the proof scheme flag and the arkworks compressed form.
+    /// Reject a flag other than Groth16 on BN254, and a point that is not on the curve.
     /// Do not do the subgroup check. Reject a non-canonical encoding.
     pub fn from_bytes(bytes: &[u8]) -> FastCryptoResult<Self> {
-        if bytes.len() != Self::BYTE_LENGTH || bytes[0] != Self::CURVE_FLAG_BN254 {
+        if bytes.len() != Self::BYTE_LENGTH || bytes[0] != Self::PROOF_SCHEME_GROTH16_BN254 {
             return Err(FastCryptoError::InvalidInput);
         }
         // Decompression computes y from x. Thus, each point is on its curve.
@@ -854,10 +855,10 @@ impl ZkLoginProofV2 {
         Ok(proof)
     }
 
-    /// Encode the curve flag and the proof in the arkworks compressed form.
+    /// Encode the proof scheme flag and the proof in the arkworks compressed form.
     fn to_bytes(&self) -> [u8; Self::BYTE_LENGTH] {
         let mut bytes = [0u8; Self::BYTE_LENGTH];
-        bytes[0] = Self::CURVE_FLAG_BN254;
+        bytes[0] = Self::PROOF_SCHEME_GROTH16_BN254;
         self.0
             .serialize_compressed(&mut bytes[1..])
             .expect("A compressed proof is 128 bytes");
@@ -866,7 +867,7 @@ impl ZkLoginProofV2 {
 }
 
 /// Hex in JSON. A byte vector with a length prefix in BCS.
-/// A later curve can use a different length with the same BCS layout.
+/// A later proof scheme can use a different length with the same BCS layout.
 type ProofBytesAs = IfIsHumanReadable<fastcrypto::encoding::Hex>;
 
 impl Serialize for ZkLoginProofV2 {

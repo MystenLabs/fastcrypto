@@ -825,7 +825,7 @@ fn test_v2_proof_points_wire_formats() {
     // The compressed form is fixed. A change here breaks the V2 wire format.
     // Each coordinate is little-endian. The top bit is set if y is the larger of y and -y.
     let expected = concat!(
-        "00",                                                               // curve flag: BN254
+        "00",                                                               // Groth16 on BN254
         "c3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8", // a.x
         "e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707", // b.x.c0
         "fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a", // b.x.c1
@@ -861,7 +861,7 @@ fn test_v2_compressed_proof_rejects_bad_encodings() {
     let good = input.proof.to_bytes();
     assert!(ZkLoginProofV2::from_bytes(&good).is_ok());
 
-    // The point tests below change the proof after the 1-byte curve flag.
+    // The point tests below change the proof after the 1-byte proof scheme flag.
     // The x coordinate of `a` is not less than the field modulus.
     let mut bad = good;
     let proof = &mut bad[1..];
@@ -911,14 +911,14 @@ fn test_v2_compressed_proof_rejects_bad_encodings() {
     proof[..8].copy_from_slice(&off_curve_x.to_le_bytes());
     assert!(ZkLoginProofV2::from_bytes(&bad).is_err());
 
-    // A curve flag other than BN254 is rejected.
+    // `from_bytes` rejects a proof scheme flag other than Groth16 on BN254.
     for flag in [0x01, 0xff] {
         let mut bad = good;
         bad[0] = flag;
         assert!(ZkLoginProofV2::from_bytes(&bad).is_err(), "flag={flag}");
     }
 
-    // A proof without the curve flag, with an extra byte, or with no bytes is rejected.
+    // `from_bytes` rejects a proof without the flag, with an extra byte, or with no bytes.
     let without_flag = &good[1..];
     let with_extra_byte = [&good[..], &[0]].concat();
     assert!(ZkLoginProofV2::from_bytes(without_flag).is_err());
@@ -967,7 +967,7 @@ fn test_v2_proof_subgroup_check_runs_at_verification() {
     assert!(b.is_on_curve() && !b.is_in_correct_subgroup_assuming_on_curve());
 
     // Decoding accepts the point. The subgroup check rejects it (both directly and via verify).
-    // The proof starts after the 1-byte curve flag.
+    // The proof starts after the 1-byte proof scheme flag.
     let mut bytes = input.proof.to_bytes();
     let proof = &mut bytes[1..];
     b.serialize_compressed(&mut proof[32..96]).unwrap();

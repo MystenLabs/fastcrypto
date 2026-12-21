@@ -14,7 +14,7 @@
         "login: expected.headerJson is the decoded JWT header. A verifier encodes it as unpadded base64url for the transcript.",
         "The name of each case says what it tests and why it is in the file.",
         "Optional cases may be skipped. A consumer that runs one must match it or throw an error.",
-        "proofPoints: inputs.proofPoints is the decimal proof from rapidsnark. expected.compressedProof is the 129-byte proof that the prover returns: the curve flag (0x00 = BN254), then a || b || c in the arkworks compressed form. Sui selects its verifier from the curve flag. Clients pass the bytes through."
+        "proofPoints: inputs.proofPoints is the decimal proof from rapidsnark. expected.compressedProof is the 129-byte proof that the prover returns: the proof scheme flag (0x00 = Groth16 on BN254), then a || b || c in the arkworks compressed form. Sui selects its verifier from the proof scheme flag. Clients pass the bytes through."
     ],
     "nonce": [
         {
