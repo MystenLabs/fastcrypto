@@ -794,7 +794,9 @@ impl ZkLoginInputsV2 {
 /// BCS writes the variant index first. This byte is the zkp bundle flag. It selects the proof
 /// system, the curve, the verifying key and the fields. The address does not commit to it.
 /// The V2 prover returns the BCS bytes as `zkpBundleBcs`, so wallets need no change for a new
-/// variant. Each variant must give the issuer, the key ID, the address seed and the max epoch.
+/// variant. Sui reads the issuer, the key ID, the address seed and the max epoch with the
+/// methods below. The address uses the issuer and the seed, so a user keeps the same address
+/// when the variant changes.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub enum VersionedZkLoginInputs {
     /// 0x00: Groth16 on BN254, with the V2 circuit and its verifying key.
