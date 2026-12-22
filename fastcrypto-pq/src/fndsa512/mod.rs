@@ -36,6 +36,7 @@ use std::{
     hash::{Hash, Hasher},
     ops::Range,
     str::FromStr,
+    sync::{Mutex, MutexGuard},
 };
 
 use fn_dsa_comm::{
@@ -101,6 +102,18 @@ pub struct FNDSA512KeyPair {
     private: FNDSA512PrivateKey,
 }
 
+/// Signs like an [FNDSA512KeyPair], but keeps the decoded private key between signatures, which saves
+/// ~25% of signing time. Use it to sign many messages with one key.
+///
+/// Threads can share a signer without waiting for each other. Each signature that is made at the same
+/// time needs its own decoded key of 59 kB, and the signer keeps these until it is dropped.
+#[derive(SilentDebug, SilentDisplay)]
+pub struct FNDSA512PooledSigner {
+    key_pair: FNDSA512KeyPair,
+    /// The decoded keys that are not in use.
+    pub(crate) pool: Mutex<Vec<Box<SigningKey512>>>,
+}
+
 /// FN-DSA-512 signature.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FNDSA512Signature([u8; FNDSA512_SIGNATURE_LENGTH]);
@@ -118,6 +131,16 @@ fn derive_public_key(private: &[u8]) -> Option<FNDSA512PublicKey> {
         return None;
     }
     FNDSA512PublicKey::from_bytes(&public).ok()
+}
+
+impl FNDSA512PrivateKey {
+    fn decode(&self) -> SigningKey512 {
+        // TODO: fn-dsa wipes the decoded key when it is dropped, but decoding moves the bytes, which
+        // leaves a copy on the stack. It does not wipe the seeds of key generation and signing either, or
+        // the hash states computed from secrets. This should be fixed in fn-dsa.
+        SigningKey512::decode(self.as_ref())
+            .expect("the private key was validated when it was decoded")
+    }
 }
 
 impl PartialEq for FNDSA512PrivateKey {
@@ -248,22 +271,57 @@ impl FromStr for FNDSA512KeyPair {
     }
 }
 
+/// Signs with a decoded key. It is mutable, because it holds the buffers that signing uses.
+fn sign_with(key: &mut SigningKey512, msg: &[u8]) -> FNDSA512Signature {
+    let mut signature = [0u8; FNDSA512_SIGNATURE_LENGTH];
+    key.sign(&mut OsRng, &CONTEXT, &HASH_ID_RAW, msg, &mut signature)
+        .expect("fn-dsa only fails to sign with an invalid key");
+    FNDSA512Signature(signature)
+}
+
+/// Decodes the private key for each signature. To sign many messages, use [FNDSA512PooledSigner].
 impl Signer<FNDSA512Signature> for FNDSA512KeyPair {
     fn sign(&self, msg: &[u8]) -> FNDSA512Signature {
-        // TODO: Add a signer that keeps a pool of decoded keys, for signing many messages with one key.
-        // This will save ~25% of signing time. In fn-dsa, signing takes the key as `&mut self`, because the
-        // key holds the buffers that signing uses, but the `Signer` trait only gives `&self`. So for now,
-        // the key is decoded for each signature.
-        //
-        // TODO: fn-dsa wipes the decoded key when it is dropped, but decoding moves the bytes, which
-        // leaves a copy on the stack. It does not wipe the seeds of key generation and signing either, or
-        // the hash states computed from secrets. This should be fixed in fn-dsa.
-        let mut key = SigningKey512::decode(&self.private.0[..])
-            .expect("the private key was validated when it was decoded");
-        let mut signature = [0u8; FNDSA512_SIGNATURE_LENGTH];
-        key.sign(&mut OsRng, &CONTEXT, &HASH_ID_RAW, msg, &mut signature)
-            .expect("fn-dsa only fails to sign with an invalid key");
-        FNDSA512Signature(signature)
+        sign_with(&mut self.private.decode(), msg)
+    }
+}
+
+//
+// Implementation of [FNDSA512PooledSigner].
+//
+
+impl From<FNDSA512KeyPair> for FNDSA512PooledSigner {
+    fn from(key_pair: FNDSA512KeyPair) -> Self {
+        FNDSA512PooledSigner {
+            key_pair,
+            pool: Mutex::default(),
+        }
+    }
+}
+
+impl ZeroizeOnDrop for FNDSA512PooledSigner {}
+
+impl FNDSA512PooledSigner {
+    /// Get the public key.
+    pub fn public(&self) -> &FNDSA512PublicKey {
+        self.key_pair.public()
+    }
+
+    fn pool(&self) -> MutexGuard<'_, Vec<Box<SigningKey512>>> {
+        self.pool
+            .lock()
+            .expect("nothing panics while it holds the lock")
+    }
+}
+
+impl Signer<FNDSA512Signature> for FNDSA512PooledSigner {
+    fn sign(&self, msg: &[u8]) -> FNDSA512Signature {
+        // This is a statement of its own, so that the lock is released before decoding and signing.
+        let unused = self.pool().pop();
+        let mut key = unused.unwrap_or_else(|| Box::new(self.key_pair.private.decode()));
+        let signature = sign_with(&mut key, msg);
+        self.pool().push(key);
+        signature
     }
 }
 
