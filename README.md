@@ -112,7 +112,7 @@ $ target/debug/tlock-cli -h
 
 ## WASM
 
-The `fastcrypto` crate can be used when building WASM modules. To do this, enable the `wasm` feature flag when including the `fastcrypto` crate in your `Cargo.toml` file and follow the instructions found in the [Rust and WASM book](https://rustwasm.github.io/docs/book/) to build the WASM module. Note that `fastcrypto-pq` depends on a C toolchain and does not build for `wasm32`.
+The `fastcrypto` crate can be used when building WASM modules. To do this, enable the `wasm` feature flag when including the `fastcrypto` crate in your `Cargo.toml` file and follow the instructions found in the [Rust and WASM book](https://rustwasm.github.io/docs/book/) to build the WASM module. Note that `fastcrypto-pq` needs a C toolchain for its ML-DSA backend.
 
 ## Tests
 

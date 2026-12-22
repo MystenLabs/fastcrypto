@@ -43,21 +43,25 @@ the key-management contract, a domain separation tag and a check of the public k
   bytes, and the human-readable serde form is base64.
 - Sizes: ML-DSA-44 public key 1,312 B, signature 2,420 B; ML-DSA-65 public key 1,952 B,
   signature 3,309 B; the private key is 32 B at both.
+- `slip10::derive_mldsa65_keypair` derives an ML-DSA-65 key pair from a BIP-39 seed
+  along a hardened SLIP-0010 path, per
+  [satoshilabs/slips#1968](https://github.com/satoshilabs/slips/pull/1968): the node
+  secret is the FIPS 204 seed.
 
 ## SLH-DSA (FIPS 205)
 
 `src/sphincs/` is a hand-written Rust implementation of the SLH-DSA building blocks:
 WOTS+ one-time signatures, FORS, XMSS, and the hypertree. The top-level FIPS 205
-sign/verify API is in progress on the `feat/slh-dsa-toplevel` branch and lands here
-next.
+sign/verify API is not here yet: a draft is on the `feat/slh-dsa-toplevel` branch,
+written against the module's earlier location in the `fastcrypto` crate.
 
 At the parameter set Sui plans for vaults, SLH-DSA-SHA2-128s: public key 32 B,
 signature 7,856 B. The full FIPS 205 and draft SP 800-230 parameter tables are in
 [src/sphincs/README.md](src/sphincs/README.md).
 
-Measured through this implementation on an Apple M2 Max (pure Rust; treat timings as
-an upper bound): key generation 105.5 ms, sign 805 ms, verify 761 µs. Slow signing
-and a signature that caching cannot shrink are why this scheme targets Move
+Measured through that branch's top-level API on an Apple M2 Max (pure Rust; treat
+timings as an upper bound): key generation 105.5 ms, sign 805 ms, verify 761 µs. Slow
+signing and a signature that caching cannot shrink are why this scheme targets Move
 smart-contract vaults rather than the native transaction path.
 
 ## FN-DSA-512 (custom scheme)
@@ -132,17 +136,24 @@ cargo bench -p fastcrypto-pq --features fndsa512 --bench fndsa512
 
 # WOTS+ one-time signatures across parameter sets
 cargo bench -p fastcrypto-pq --bench winternitz_ots
+
+# Ed25519, for comparison: it lives in the fastcrypto crate
+cargo bench -p fastcrypto --features experimental --bench crypto -- 'Ed25519$'
 ```
 
-Measured through this crate on an Apple M2 Max, medians:
+Measured on an Apple M1 Pro, medians. ML-DSA uses the `native` backend except in the
+portable C column:
 
-|                | Ed25519 | ML-DSA-65 (`native`) | ML-DSA-65 (portable C) |
-| -------------- | ------- | -------------------- | ---------------------- |
-| Sign           | 13 µs   | 66 µs                | 189 µs                 |
-| Verify         | 28 µs   | 24 µs                | 57 µs                  |
-| Key generation | 11 µs   | 27 µs                | 73 µs                  |
+|                | Ed25519 | ML-DSA-44 | ML-DSA-65 | ML-DSA-65 (portable C) | FN-DSA-512 |
+| -------------- | ------- | --------- | --------- | ---------------------- | ---------- |
+| Sign           | 13 µs   | 60 µs     | 73 µs     | 215 µs                 | 210 µs     |
+| Verify         | 33 µs   | 17 µs     | 26 µs     | 63 µs                  | 16 µs      |
+| Key generation | 12 µs   | 17 µs     | 29 µs     | 76 µs                  | 3.6 ms     |
 
-Verification, the cost validators pay per transaction, is at parity with Ed25519. The
-`native` feature forwards to the wrapper's formally verified NEON (aarch64) and AVX2
-(x86_64) backends behind a runtime CPU probe; outputs are byte-identical across
-backends, which the tests check.
+Verification, the cost validators pay per transaction, is no slower than Ed25519's for
+any of the post-quantum schemes, with ML-DSA on the `native` backend. FN-DSA-512
+verifies as fast as ML-DSA-44 with a signature under a third the size, but signs over
+three times slower and takes milliseconds to generate a key. The `native` feature
+forwards to the wrapper's formally verified NEON (aarch64) and AVX2 (x86_64) backends
+behind a runtime CPU probe; outputs are byte-identical across backends, which the tests
+check.
