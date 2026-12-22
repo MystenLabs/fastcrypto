@@ -24,6 +24,10 @@
 //! assert!(kp.public().verify(message, &signature).is_ok());
 //! ```
 
+mod jacobian;
+mod modinv;
+mod wnaf;
+
 use crate::error::FastCryptoError::{InputLengthWrong, InvalidInput, InvalidSignature};
 use crate::serde_helpers::BytesRepresentation;
 use crate::{
@@ -349,46 +353,18 @@ impl Signer<Secp384r1Signature> for Secp384r1KeyPair {
     }
 }
 
-/// ECDSA verification with a precomputed table for the generator and Straus' method for
-/// u1 * G + u2 * Q, which p384 computes as two separate constant-time multiplications. All inputs
-/// to verification are public, so the multiplication does not need to be constant time.
+/// ECDSA verification with a variable-time computation of u1 * G + u2 * Q, which p384 computes as
+/// two separate constant-time multiplications. All inputs to verification are public, so the
+/// computation does not need to be constant time.
 mod msm {
+    use super::jacobian::{double_scalar_mul, Affine};
+    use super::modinv::invert_vartime;
     use crate::error::FastCryptoError;
-    use crate::groups::multiplier::windowed::WindowedScalarMultiplier;
-    use crate::groups::multiplier::{ScalarMultiplier, ToLittleEndianBytes};
-    use crate::groups::Doubling;
-    use lazy_static::lazy_static;
     use p384::ecdsa::Signature;
-    use p384::elliptic_curve::group::Group;
-    use p384::elliptic_curve::ops::Invert;
+    use p384::elliptic_curve::bigint::CheckedAdd;
     use p384::elliptic_curve::ops::Reduce;
-    use p384::elliptic_curve::point::AffineCoordinates;
-    use p384::{AffinePoint, FieldBytes, ProjectivePoint, Scalar, U384};
-
-    impl Doubling for ProjectivePoint {
-        fn double(self) -> Self {
-            Group::double(&self)
-        }
-    }
-
-    impl ToLittleEndianBytes for Scalar {
-        fn to_le_bytes(&self) -> Vec<u8> {
-            let mut bytes = self.to_bytes().to_vec();
-            bytes.reverse();
-            bytes
-        }
-    }
-
-    /// The number of precomputed multiples of the generator.
-    const PRECOMPUTED_POINTS: usize = 256;
-
-    /// The window width for the public key. This is about log2(sqrt(384)) + 1.
-    const SLIDING_WINDOW_WIDTH: usize = 5;
-
-    lazy_static! {
-        static ref MULTIPLIER: WindowedScalarMultiplier<ProjectivePoint, Scalar, PRECOMPUTED_POINTS, SLIDING_WINDOW_WIDTH> =
-            WindowedScalarMultiplier::new(ProjectivePoint::GENERATOR, ProjectivePoint::IDENTITY);
-    }
+    use p384::elliptic_curve::Curve;
+    use p384::{AffinePoint, FieldBytes, NistP384, Scalar, U384};
 
     /// The same steps as `verify_prehashed` in ecdsa-0.16.9/src/hazmat.rs. A SHA-384 digest has the
     /// bit length of the group order, so it is reduced without truncation.
@@ -400,17 +376,22 @@ mod msm {
         let z = <Scalar as Reduce<U384>>::reduce_bytes(digest);
         // r and s are non-zero, which Signature::from_slice checks.
         let (r, s) = sig.split_scalars();
-        let s_inv = *s.invert_vartime();
+        let s_inv = invert_vartime(&s);
         let u1 = z * s_inv;
         let u2 = *r * s_inv;
-        let x = MULTIPLIER
-            .two_scalar_mul(&u1, &ProjectivePoint::from(*q), &u2)
-            .to_affine();
-        // The identity has no x-coordinate. SEC 1, section 4.1.4, step 5.
-        if bool::from(x.is_identity()) {
-            return Err(FastCryptoError::InvalidSignature);
-        }
-        if <Scalar as Reduce<U384>>::reduce_bytes(&x.x()) == *r {
+        // A public key is not the identity, so it has affine coordinates.
+        let q = Affine::from_p384(q).ok_or(FastCryptoError::InvalidSignature)?;
+        let point = double_scalar_mul(&u1, &q, &u2).ok_or(FastCryptoError::InvalidSignature)?;
+
+        // The signature is valid if the x-coordinate of the point is r modulo n. The x-coordinate
+        // is smaller than p, and p < 2n, so this holds if and only if the x-coordinate is r or
+        // r + n. `checked_add` returns none if r + n does not fit in 384 bits, and then r + n is
+        // larger than p.
+        let r = U384::from(*r);
+        let r_plus_n = Option::<U384>::from(r.checked_add(&NistP384::ORDER));
+        // `has_x` is false for the identity, which has no x-coordinate. SEC 1, section 4.1.4,
+        // step 5.
+        if point.has_x(&r) || r_plus_n.is_some_and(|x| point.has_x(&x)) {
             Ok(())
         } else {
             Err(FastCryptoError::InvalidSignature)
