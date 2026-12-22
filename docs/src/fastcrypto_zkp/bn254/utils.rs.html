@@ -394,142 +394,230 @@
 <a href=#394 id=394 data-nosnippet>394</a>    <span class="prelude-val">Ok</span>(())
 <a href=#395 id=395 data-nosnippet>395</a>}
 <a href=#396 id=396 data-nosnippet>396</a>
-<a href=#397 id=397 data-nosnippet>397</a><span class="doccomment">/// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
-<a href=#398 id=398 data-nosnippet>398</a>///
-<a href=#399 id=399 data-nosnippet>399</a>/// Pass the same ephemeral public key hash, epoch, and randomness used for [`get_nonce_v2`].
-<a href=#400 id=400 data-nosnippet>400</a>///
-<a href=#401 id=401 data-nosnippet>401</a>/// This decodes the prover response. To check that it matches the request, compare its header and
-<a href=#402 id=402 data-nosnippet>402</a>/// extended issuer claim with the original JWT. Compare its address seed with the seed recomputed
-<a href=#403 id=403 data-nosnippet>403</a>/// from the JWT claims, the `sub` claim name, and the salt.
-<a href=#404 id=404 data-nosnippet>404</a></span><span class="kw">pub async fn </span>get_proof_v2(
-<a href=#405 id=405 data-nosnippet>405</a>    client: <span class="kw-2">&amp;</span>Client,
-<a href=#406 id=406 data-nosnippet>406</a>    jwt_token: <span class="kw-2">&amp;</span>str,
-<a href=#407 id=407 data-nosnippet>407</a>    max_epoch: u64,
-<a href=#408 id=408 data-nosnippet>408</a>    jwt_randomness: <span class="kw-2">&amp;</span>[u8; <span class="number">16</span>],
-<a href=#409 id=409 data-nosnippet>409</a>    eph_pubkey_hash: <span class="kw-2">&amp;</span>[u8; <span class="number">32</span>],
-<a href=#410 id=410 data-nosnippet>410</a>    salt: <span class="kw-2">&amp;</span>[u8; <span class="number">16</span>],
-<a href=#411 id=411 data-nosnippet>411</a>    prover_url: <span class="kw-2">&amp;</span>str,
-<a href=#412 id=412 data-nosnippet>412</a>) -&gt; FastCryptoResult&lt;VersionedZkLoginInputs&gt; {
-<a href=#413 id=413 data-nosnippet>413</a>    validate_v2_seed_claims(jwt_token)<span class="question-mark">?</span>;
-<a href=#414 id=414 data-nosnippet>414</a>    <span class="kw">let </span>response = client
-<a href=#415 id=415 data-nosnippet>415</a>        .post(prover_url)
-<a href=#416 id=416 data-nosnippet>416</a>        .json(<span class="kw-2">&amp;</span><span class="macro">json!</span>({
-<a href=#417 id=417 data-nosnippet>417</a>            <span class="string">"jwt"</span>: jwt_token,
-<a href=#418 id=418 data-nosnippet>418</a>            <span class="string">"ephPubkeyHash"</span>: Hex::encode_with_format(eph_pubkey_hash),
-<a href=#419 id=419 data-nosnippet>419</a>            <span class="string">"maxEpoch"</span>: max_epoch.to_string(),
-<a href=#420 id=420 data-nosnippet>420</a>            <span class="string">"jwtRandomness"</span>: u128::from_be_bytes(<span class="kw-2">*</span>jwt_randomness).to_string(),
-<a href=#421 id=421 data-nosnippet>421</a>            <span class="string">"salt"</span>: u128::from_be_bytes(<span class="kw-2">*</span>salt).to_string(),
-<a href=#422 id=422 data-nosnippet>422</a>            <span class="string">"keyClaimName"</span>: <span class="string">"sub"</span>,
-<a href=#423 id=423 data-nosnippet>423</a>        }))
-<a href=#424 id=424 data-nosnippet>424</a>        .send()
-<a href=#425 id=425 data-nosnippet>425</a>        .<span class="kw">await
-<a href=#426 id=426 data-nosnippet>426</a>        </span>.and_then(reqwest::Response::error_for_status)
-<a href=#427 id=427 data-nosnippet>427</a>        .map_err(|e| {
-<a href=#428 id=428 data-nosnippet>428</a>            FastCryptoError::GeneralError(<span class="macro">format!</span>(<span class="string">"V2 prover request failed: {}"</span>, e.without_url()))
-<a href=#429 id=429 data-nosnippet>429</a>        })<span class="question-mark">?</span>;
-<a href=#430 id=430 data-nosnippet>430</a>    <span class="kw">let </span>inputs = response.json().<span class="kw">await</span>.map_err(|e| {
-<a href=#431 id=431 data-nosnippet>431</a>        FastCryptoError::GeneralError(<span class="macro">format!</span>(<span class="string">"Invalid V2 prover response: {}"</span>, e.without_url()))
-<a href=#432 id=432 data-nosnippet>432</a>    })<span class="question-mark">?</span>;
-<a href=#433 id=433 data-nosnippet>433</a>    <span class="prelude-val">Ok</span>(VersionedZkLoginInputs::V2(inputs))
-<a href=#434 id=434 data-nosnippet>434</a>}
-<a href=#435 id=435 data-nosnippet>435</a>
-<a href=#436 id=436 data-nosnippet>436</a><span class="doccomment">/// Given a `flag || pk_bytes` byte string of length 33 to 47, returns two `Bn254Fr` obtained
-<a href=#437 id=437 data-nosnippet>437</a>/// by splitting the input 16 bytes from the end. Errors if the length is outside `[33, 47]`.
-<a href=#438 id=438 data-nosnippet>438</a></span><span class="kw">pub fn </span>split_to_two_frs(eph_pk_bytes: <span class="kw-2">&amp;</span>[u8]) -&gt; <span class="prelude-ty">Result</span>&lt;(Bn254Fr, Bn254Fr), FastCryptoError&gt; {
-<a href=#439 id=439 data-nosnippet>439</a>    <span class="kw">if </span>eph_pk_bytes.len() &lt; <span class="number">33 </span>{
-<a href=#440 id=440 data-nosnippet>440</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(FastCryptoError::InputTooShort(<span class="number">33</span>));
-<a href=#441 id=441 data-nosnippet>441</a>    }
-<a href=#442 id=442 data-nosnippet>442</a>    <span class="kw">if </span>eph_pk_bytes.len() &gt; <span class="number">47 </span>{
-<a href=#443 id=443 data-nosnippet>443</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(FastCryptoError::InputTooLong(<span class="number">47</span>));
-<a href=#444 id=444 data-nosnippet>444</a>    }
-<a href=#445 id=445 data-nosnippet>445</a>    <span class="comment">// Split the bytes deterministically such that the first element contains the first 128
-<a href=#446 id=446 data-nosnippet>446</a>    // bits of the hash, and the second element contains the latter ones.
-<a href=#447 id=447 data-nosnippet>447</a>    </span><span class="kw">let </span>(first_half, second_half) = eph_pk_bytes.split_at(eph_pk_bytes.len() - <span class="number">16</span>);
-<a href=#448 id=448 data-nosnippet>448</a>    <span class="kw">let </span>first_bigint = BigUint::from_bytes_be(first_half);
-<a href=#449 id=449 data-nosnippet>449</a>    <span class="kw">let </span>second_bigint = BigUint::from_bytes_be(second_half);
-<a href=#450 id=450 data-nosnippet>450</a>
-<a href=#451 id=451 data-nosnippet>451</a>    <span class="kw">let </span>eph_public_key_0 = Bn254Fr::from(first_bigint);
-<a href=#452 id=452 data-nosnippet>452</a>    <span class="kw">let </span>eph_public_key_1 = Bn254Fr::from(second_bigint);
-<a href=#453 id=453 data-nosnippet>453</a>    <span class="prelude-val">Ok</span>((eph_public_key_0, eph_public_key_1))
-<a href=#454 id=454 data-nosnippet>454</a>}
-<a href=#455 id=455 data-nosnippet>455</a>
-<a href=#456 id=456 data-nosnippet>456</a><span class="doccomment">/// Call test issuer for a JWT token based on the request parameters.
-<a href=#457 id=457 data-nosnippet>457</a></span><span class="kw">pub async fn </span>get_test_issuer_jwt_token(
-<a href=#458 id=458 data-nosnippet>458</a>    client: <span class="kw-2">&amp;</span>reqwest::Client,
-<a href=#459 id=459 data-nosnippet>459</a>    nonce: <span class="kw-2">&amp;</span>str,
-<a href=#460 id=460 data-nosnippet>460</a>    iss: <span class="kw-2">&amp;</span>str,
-<a href=#461 id=461 data-nosnippet>461</a>    sub: <span class="kw-2">&amp;</span>str,
-<a href=#462 id=462 data-nosnippet>462</a>) -&gt; <span class="prelude-ty">Result</span>&lt;TestIssuerJWTResponse, FastCryptoError&gt; {
-<a href=#463 id=463 data-nosnippet>463</a>    <span class="kw">let </span>response = client
-<a href=#464 id=464 data-nosnippet>464</a>        .post(<span class="macro">format!</span>(
-<a href=#465 id=465 data-nosnippet>465</a>            <span class="string">"https://jwt-tester.mystenlabs.com/jwt?nonce={}&amp;iss={}&amp;sub={}"</span>,
-<a href=#466 id=466 data-nosnippet>466</a>            nonce, iss, sub
-<a href=#467 id=467 data-nosnippet>467</a>        ))
-<a href=#468 id=468 data-nosnippet>468</a>        .header(<span class="string">"Content-Type"</span>, <span class="string">"application/json"</span>)
-<a href=#469 id=469 data-nosnippet>469</a>        .header(<span class="string">"Content-Length"</span>, <span class="string">"0"</span>)
-<a href=#470 id=470 data-nosnippet>470</a>        .send()
-<a href=#471 id=471 data-nosnippet>471</a>        .<span class="kw">await
-<a href=#472 id=472 data-nosnippet>472</a>        </span>.map_err(|<span class="kw">_</span>| FastCryptoError::InvalidInput)<span class="question-mark">?</span>;
-<a href=#473 id=473 data-nosnippet>473</a>    <span class="kw">let </span>full_bytes = response
-<a href=#474 id=474 data-nosnippet>474</a>        .bytes()
-<a href=#475 id=475 data-nosnippet>475</a>        .<span class="kw">await
-<a href=#476 id=476 data-nosnippet>476</a>        </span>.map_err(|<span class="kw">_</span>| FastCryptoError::InvalidInput)<span class="question-mark">?</span>;
-<a href=#477 id=477 data-nosnippet>477</a>
-<a href=#478 id=478 data-nosnippet>478</a>    <span class="macro">println!</span>(<span class="string">"get_jwt_response response: {:?}"</span>, full_bytes);
+<a href=#397 id=397 data-nosnippet>397</a><span class="doccomment">/// The JSON body of a `/v2` prover response. Other fields, such as `enclaveSigs`, are ignored.
+<a href=#398 id=398 data-nosnippet>398</a></span><span class="attr">#[serde_with::serde_as]
+<a href=#399 id=399 data-nosnippet>399</a>#[derive(Deserialize)]
+<a href=#400 id=400 data-nosnippet>400</a>#[serde(rename_all = <span class="string">"camelCase"</span>)]
+<a href=#401 id=401 data-nosnippet>401</a></span><span class="kw">struct </span>ProverResponseV2 {
+<a href=#402 id=402 data-nosnippet>402</a>    <span class="doccomment">/// Padded standard base64 of the BCS of [`VersionedZkLoginInputs`].
+<a href=#403 id=403 data-nosnippet>403</a>    </span><span class="attr">#[serde_as(<span class="kw">as </span>= <span class="string">"fastcrypto::encoding::Base64"</span>)]
+<a href=#404 id=404 data-nosnippet>404</a>    </span>zkp_bundle_bcs: Vec&lt;u8&gt;,
+<a href=#405 id=405 data-nosnippet>405</a>}
+<a href=#406 id=406 data-nosnippet>406</a>
+<a href=#407 id=407 data-nosnippet>407</a><span class="doccomment">/// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
+<a href=#408 id=408 data-nosnippet>408</a>///
+<a href=#409 id=409 data-nosnippet>409</a>/// Pass the same ephemeral public key hash, epoch, and randomness used for [`get_nonce_v2`].
+<a href=#410 id=410 data-nosnippet>410</a>///
+<a href=#411 id=411 data-nosnippet>411</a>/// This decodes the zkp bundle of the prover response and checks its max epoch. To check that it
+<a href=#412 id=412 data-nosnippet>412</a>/// matches the rest of the request, compare its header and extended issuer claim with the original
+<a href=#413 id=413 data-nosnippet>413</a>/// JWT. Compare its address seed with the seed recomputed from the JWT claims, the `sub` claim
+<a href=#414 id=414 data-nosnippet>414</a>/// name, and the salt.
+<a href=#415 id=415 data-nosnippet>415</a></span><span class="kw">pub async fn </span>get_proof_v2(
+<a href=#416 id=416 data-nosnippet>416</a>    client: <span class="kw-2">&amp;</span>Client,
+<a href=#417 id=417 data-nosnippet>417</a>    jwt_token: <span class="kw-2">&amp;</span>str,
+<a href=#418 id=418 data-nosnippet>418</a>    max_epoch: u64,
+<a href=#419 id=419 data-nosnippet>419</a>    jwt_randomness: <span class="kw-2">&amp;</span>[u8; <span class="number">16</span>],
+<a href=#420 id=420 data-nosnippet>420</a>    eph_pubkey_hash: <span class="kw-2">&amp;</span>[u8; <span class="number">32</span>],
+<a href=#421 id=421 data-nosnippet>421</a>    salt: <span class="kw-2">&amp;</span>[u8; <span class="number">16</span>],
+<a href=#422 id=422 data-nosnippet>422</a>    prover_url: <span class="kw-2">&amp;</span>str,
+<a href=#423 id=423 data-nosnippet>423</a>) -&gt; FastCryptoResult&lt;VersionedZkLoginInputs&gt; {
+<a href=#424 id=424 data-nosnippet>424</a>    validate_v2_seed_claims(jwt_token)<span class="question-mark">?</span>;
+<a href=#425 id=425 data-nosnippet>425</a>    <span class="kw">let </span>response = client
+<a href=#426 id=426 data-nosnippet>426</a>        .post(prover_url)
+<a href=#427 id=427 data-nosnippet>427</a>        .json(<span class="kw-2">&amp;</span><span class="macro">json!</span>({
+<a href=#428 id=428 data-nosnippet>428</a>            <span class="string">"jwt"</span>: jwt_token,
+<a href=#429 id=429 data-nosnippet>429</a>            <span class="string">"ephPubkeyHash"</span>: Hex::encode_with_format(eph_pubkey_hash),
+<a href=#430 id=430 data-nosnippet>430</a>            <span class="string">"maxEpoch"</span>: max_epoch.to_string(),
+<a href=#431 id=431 data-nosnippet>431</a>            <span class="string">"jwtRandomness"</span>: u128::from_be_bytes(<span class="kw-2">*</span>jwt_randomness).to_string(),
+<a href=#432 id=432 data-nosnippet>432</a>            <span class="string">"salt"</span>: u128::from_be_bytes(<span class="kw-2">*</span>salt).to_string(),
+<a href=#433 id=433 data-nosnippet>433</a>            <span class="string">"keyClaimName"</span>: <span class="string">"sub"</span>,
+<a href=#434 id=434 data-nosnippet>434</a>        }))
+<a href=#435 id=435 data-nosnippet>435</a>        .send()
+<a href=#436 id=436 data-nosnippet>436</a>        .<span class="kw">await
+<a href=#437 id=437 data-nosnippet>437</a>        </span>.and_then(reqwest::Response::error_for_status)
+<a href=#438 id=438 data-nosnippet>438</a>        .map_err(|e| {
+<a href=#439 id=439 data-nosnippet>439</a>            FastCryptoError::GeneralError(<span class="macro">format!</span>(<span class="string">"V2 prover request failed: {}"</span>, e.without_url()))
+<a href=#440 id=440 data-nosnippet>440</a>        })<span class="question-mark">?</span>;
+<a href=#441 id=441 data-nosnippet>441</a>    <span class="kw">let </span>body = response.bytes().<span class="kw">await</span>.map_err(|e| {
+<a href=#442 id=442 data-nosnippet>442</a>        FastCryptoError::GeneralError(<span class="macro">format!</span>(<span class="string">"Invalid V2 prover response: {}"</span>, e.without_url()))
+<a href=#443 id=443 data-nosnippet>443</a>    })<span class="question-mark">?</span>;
+<a href=#444 id=444 data-nosnippet>444</a>    decode_prover_response_v2(<span class="kw-2">&amp;</span>body, max_epoch)
+<a href=#445 id=445 data-nosnippet>445</a>}
+<a href=#446 id=446 data-nosnippet>446</a>
+<a href=#447 id=447 data-nosnippet>447</a><span class="doccomment">/// Decode the JSON body of a `/v2` prover response to its zkp bundle.
+<a href=#448 id=448 data-nosnippet>448</a>/// Refuse a bundle whose max epoch is not `max_epoch`.
+<a href=#449 id=449 data-nosnippet>449</a></span><span class="kw">fn </span>decode_prover_response_v2(
+<a href=#450 id=450 data-nosnippet>450</a>    body: <span class="kw-2">&amp;</span>[u8],
+<a href=#451 id=451 data-nosnippet>451</a>    max_epoch: u64,
+<a href=#452 id=452 data-nosnippet>452</a>) -&gt; FastCryptoResult&lt;VersionedZkLoginInputs&gt; {
+<a href=#453 id=453 data-nosnippet>453</a>    <span class="kw">let </span>response: ProverResponseV2 = serde_json::from_slice(body)
+<a href=#454 id=454 data-nosnippet>454</a>        .map_err(|e| FastCryptoError::GeneralError(<span class="macro">format!</span>(<span class="string">"Invalid V2 prover response: {e}"</span>)))<span class="question-mark">?</span>;
+<a href=#455 id=455 data-nosnippet>455</a>    <span class="kw">let </span>inputs: VersionedZkLoginInputs = bcs::from_bytes(<span class="kw-2">&amp;</span>response.zkp_bundle_bcs)
+<a href=#456 id=456 data-nosnippet>456</a>        .map_err(|e| FastCryptoError::GeneralError(<span class="macro">format!</span>(<span class="string">"Invalid V2 zkp bundle: {e}"</span>)))<span class="question-mark">?</span>;
+<a href=#457 id=457 data-nosnippet>457</a>    <span class="kw">if </span>inputs.max_epoch() != max_epoch {
+<a href=#458 id=458 data-nosnippet>458</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(FastCryptoError::GeneralError(
+<a href=#459 id=459 data-nosnippet>459</a>            <span class="string">"The V2 zkp bundle has a different max epoch"</span>.to_string(),
+<a href=#460 id=460 data-nosnippet>460</a>        ));
+<a href=#461 id=461 data-nosnippet>461</a>    }
+<a href=#462 id=462 data-nosnippet>462</a>    <span class="prelude-val">Ok</span>(inputs)
+<a href=#463 id=463 data-nosnippet>463</a>}
+<a href=#464 id=464 data-nosnippet>464</a>
+<a href=#465 id=465 data-nosnippet>465</a><span class="doccomment">/// Given a `flag || pk_bytes` byte string of length 33 to 47, returns two `Bn254Fr` obtained
+<a href=#466 id=466 data-nosnippet>466</a>/// by splitting the input 16 bytes from the end. Errors if the length is outside `[33, 47]`.
+<a href=#467 id=467 data-nosnippet>467</a></span><span class="kw">pub fn </span>split_to_two_frs(eph_pk_bytes: <span class="kw-2">&amp;</span>[u8]) -&gt; <span class="prelude-ty">Result</span>&lt;(Bn254Fr, Bn254Fr), FastCryptoError&gt; {
+<a href=#468 id=468 data-nosnippet>468</a>    <span class="kw">if </span>eph_pk_bytes.len() &lt; <span class="number">33 </span>{
+<a href=#469 id=469 data-nosnippet>469</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(FastCryptoError::InputTooShort(<span class="number">33</span>));
+<a href=#470 id=470 data-nosnippet>470</a>    }
+<a href=#471 id=471 data-nosnippet>471</a>    <span class="kw">if </span>eph_pk_bytes.len() &gt; <span class="number">47 </span>{
+<a href=#472 id=472 data-nosnippet>472</a>        <span class="kw">return </span><span class="prelude-val">Err</span>(FastCryptoError::InputTooLong(<span class="number">47</span>));
+<a href=#473 id=473 data-nosnippet>473</a>    }
+<a href=#474 id=474 data-nosnippet>474</a>    <span class="comment">// Split the bytes deterministically such that the first element contains the first 128
+<a href=#475 id=475 data-nosnippet>475</a>    // bits of the hash, and the second element contains the latter ones.
+<a href=#476 id=476 data-nosnippet>476</a>    </span><span class="kw">let </span>(first_half, second_half) = eph_pk_bytes.split_at(eph_pk_bytes.len() - <span class="number">16</span>);
+<a href=#477 id=477 data-nosnippet>477</a>    <span class="kw">let </span>first_bigint = BigUint::from_bytes_be(first_half);
+<a href=#478 id=478 data-nosnippet>478</a>    <span class="kw">let </span>second_bigint = BigUint::from_bytes_be(second_half);
 <a href=#479 id=479 data-nosnippet>479</a>
-<a href=#480 id=480 data-nosnippet>480</a>    <span class="kw">let </span>get_jwt_response: TestIssuerJWTResponse =
-<a href=#481 id=481 data-nosnippet>481</a>        serde_json::from_slice(<span class="kw-2">&amp;</span>full_bytes).map_err(|<span class="kw">_</span>| FastCryptoError::InvalidInput)<span class="question-mark">?</span>;
-<a href=#482 id=482 data-nosnippet>482</a>    <span class="prelude-val">Ok</span>(get_jwt_response)
+<a href=#480 id=480 data-nosnippet>480</a>    <span class="kw">let </span>eph_public_key_0 = Bn254Fr::from(first_bigint);
+<a href=#481 id=481 data-nosnippet>481</a>    <span class="kw">let </span>eph_public_key_1 = Bn254Fr::from(second_bigint);
+<a href=#482 id=482 data-nosnippet>482</a>    <span class="prelude-val">Ok</span>((eph_public_key_0, eph_public_key_1))
 <a href=#483 id=483 data-nosnippet>483</a>}
 <a href=#484 id=484 data-nosnippet>484</a>
-<a href=#485 id=485 data-nosnippet>485</a><span class="doccomment">/// The response struct for the test issuer JWT token.
-<a href=#486 id=486 data-nosnippet>486</a></span><span class="attr">#[derive(Debug, Serialize, Deserialize)]
-<a href=#487 id=487 data-nosnippet>487</a></span><span class="kw">pub struct </span>TestIssuerJWTResponse {
-<a href=#488 id=488 data-nosnippet>488</a>    <span class="doccomment">/// JWT token string.
-<a href=#489 id=489 data-nosnippet>489</a>    </span><span class="kw">pub </span>jwt: String,
-<a href=#490 id=490 data-nosnippet>490</a>}
-<a href=#491 id=491 data-nosnippet>491</a>
-<a href=#492 id=492 data-nosnippet>492</a><span class="attr">#[cfg(test)]
-<a href=#493 id=493 data-nosnippet>493</a></span><span class="kw">mod </span>tests {
-<a href=#494 id=494 data-nosnippet>494</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#495 id=495 data-nosnippet>495</a>
-<a href=#496 id=496 data-nosnippet>496</a>    <span class="attr">#[test]
-<a href=#497 id=497 data-nosnippet>497</a>    </span><span class="kw">fn </span>test_v2_seed_claims() {
-<a href=#498 id=498 data-nosnippet>498</a>        <span class="kw">let </span>validate = |payload: <span class="kw-2">&amp;</span>str| {
-<a href=#499 id=499 data-nosnippet>499</a>            <span class="kw">let </span>encoded = Base64UrlUnpadded::encode_string(payload.as_bytes());
-<a href=#500 id=500 data-nosnippet>500</a>            validate_v2_seed_claims(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"header.{encoded}.signature"</span>))
-<a href=#501 id=501 data-nosnippet>501</a>        };
-<a href=#502 id=502 data-nosnippet>502</a>        <span class="macro">assert!</span>(validate(<span class="string">r#"{"sub":"user/1","aud":"app","iss":"https:\/\/issuer"}"#</span>).is_ok());
-<a href=#503 id=503 data-nosnippet>503</a>        <span class="comment">// Escapes in unrelated keys (like Slack's custom claims) are allowed.
-<a href=#504 id=504 data-nosnippet>504</a>        </span><span class="macro">assert!</span>(
-<a href=#505 id=505 data-nosnippet>505</a>            validate(<span class="string">r#"{"https:\/\/slack.com\/team_id":"T1","sub":"user","aud":"app"}"#</span>).is_ok()
-<a href=#506 id=506 data-nosnippet>506</a>        );
-<a href=#507 id=507 data-nosnippet>507</a>        <span class="comment">// Exact circuit length limits for sub (128) and aud (173) are accepted.
-<a href=#508 id=508 data-nosnippet>508</a>        </span><span class="kw">let </span>max_sub = <span class="string">"s"</span>.repeat(V2_MAX_KC_VALUE_LEN);
-<a href=#509 id=509 data-nosnippet>509</a>        <span class="kw">let </span>max_aud = <span class="string">"a"</span>.repeat(V2_MAX_AUD_VALUE_LEN);
-<a href=#510 id=510 data-nosnippet>510</a>        <span class="macro">assert!</span>(validate(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">r#"{{"sub":"{max_sub}","aud":"{max_aud}"}}"#</span>)).is_ok());
-<a href=#511 id=511 data-nosnippet>511</a>
-<a href=#512 id=512 data-nosnippet>512</a>        <span class="kw">for </span>payload <span class="kw">in </span>[
-<a href=#513 id=513 data-nosnippet>513</a>            <span class="string">r#"{"sub":"user\/1","aud":"app"}"#</span>,
-<a href=#514 id=514 data-nosnippet>514</a>            <span class="string">r#"{"sub":"user","aud":"\u0041pp"}"#</span>,
-<a href=#515 id=515 data-nosnippet>515</a>            <span class="string">r#"{"\u0073ub":"user","aud":"app"}"#</span>,
-<a href=#516 id=516 data-nosnippet>516</a>            <span class="string">r#"{"sub":"user","\u0061ud":"app"}"#</span>,
-<a href=#517 id=517 data-nosnippet>517</a>            <span class="string">r#" {"sub":"user","aud":"app"}"#</span>,
-<a href=#518 id=518 data-nosnippet>518</a>            <span class="string">r#"{"sub":"","aud":"app"}"#</span>,
-<a href=#519 id=519 data-nosnippet>519</a>            <span class="string">r#"{"sub":"user","aud":""}"#</span>,
-<a href=#520 id=520 data-nosnippet>520</a>            <span class="string">r#"{"sub":"user","aud":["app"]}"#</span>,
-<a href=#521 id=521 data-nosnippet>521</a>            <span class="string">r#"{"sub":"user","sub":"other","aud":"app"}"#</span>,
-<a href=#522 id=522 data-nosnippet>522</a>            <span class="string">r#"{"sub":"user","aud":"app","aud":"other"}"#</span>,
-<a href=#523 id=523 data-nosnippet>523</a>            <span class="string">r#"["user","app"]"#</span>,
-<a href=#524 id=524 data-nosnippet>524</a>            <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">r#"{{"sub":"{max_sub}x","aud":"app"}}"#</span>),
-<a href=#525 id=525 data-nosnippet>525</a>            <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">r#"{{"sub":"user","aud":"{max_aud}x"}}"#</span>),
-<a href=#526 id=526 data-nosnippet>526</a>        ] {
-<a href=#527 id=527 data-nosnippet>527</a>            <span class="macro">assert_eq!</span>(
-<a href=#528 id=528 data-nosnippet>528</a>                validate(payload),
-<a href=#529 id=529 data-nosnippet>529</a>                <span class="prelude-val">Err</span>(FastCryptoError::InvalidInput),
-<a href=#530 id=530 data-nosnippet>530</a>                <span class="string">"{payload}"
-<a href=#531 id=531 data-nosnippet>531</a>            </span>);
-<a href=#532 id=532 data-nosnippet>532</a>        }
-<a href=#533 id=533 data-nosnippet>533</a>    }
-<a href=#534 id=534 data-nosnippet>534</a>}
+<a href=#485 id=485 data-nosnippet>485</a><span class="doccomment">/// Call test issuer for a JWT token based on the request parameters.
+<a href=#486 id=486 data-nosnippet>486</a></span><span class="kw">pub async fn </span>get_test_issuer_jwt_token(
+<a href=#487 id=487 data-nosnippet>487</a>    client: <span class="kw-2">&amp;</span>reqwest::Client,
+<a href=#488 id=488 data-nosnippet>488</a>    nonce: <span class="kw-2">&amp;</span>str,
+<a href=#489 id=489 data-nosnippet>489</a>    iss: <span class="kw-2">&amp;</span>str,
+<a href=#490 id=490 data-nosnippet>490</a>    sub: <span class="kw-2">&amp;</span>str,
+<a href=#491 id=491 data-nosnippet>491</a>) -&gt; <span class="prelude-ty">Result</span>&lt;TestIssuerJWTResponse, FastCryptoError&gt; {
+<a href=#492 id=492 data-nosnippet>492</a>    <span class="kw">let </span>response = client
+<a href=#493 id=493 data-nosnippet>493</a>        .post(<span class="macro">format!</span>(
+<a href=#494 id=494 data-nosnippet>494</a>            <span class="string">"https://jwt-tester.mystenlabs.com/jwt?nonce={}&amp;iss={}&amp;sub={}"</span>,
+<a href=#495 id=495 data-nosnippet>495</a>            nonce, iss, sub
+<a href=#496 id=496 data-nosnippet>496</a>        ))
+<a href=#497 id=497 data-nosnippet>497</a>        .header(<span class="string">"Content-Type"</span>, <span class="string">"application/json"</span>)
+<a href=#498 id=498 data-nosnippet>498</a>        .header(<span class="string">"Content-Length"</span>, <span class="string">"0"</span>)
+<a href=#499 id=499 data-nosnippet>499</a>        .send()
+<a href=#500 id=500 data-nosnippet>500</a>        .<span class="kw">await
+<a href=#501 id=501 data-nosnippet>501</a>        </span>.map_err(|<span class="kw">_</span>| FastCryptoError::InvalidInput)<span class="question-mark">?</span>;
+<a href=#502 id=502 data-nosnippet>502</a>    <span class="kw">let </span>full_bytes = response
+<a href=#503 id=503 data-nosnippet>503</a>        .bytes()
+<a href=#504 id=504 data-nosnippet>504</a>        .<span class="kw">await
+<a href=#505 id=505 data-nosnippet>505</a>        </span>.map_err(|<span class="kw">_</span>| FastCryptoError::InvalidInput)<span class="question-mark">?</span>;
+<a href=#506 id=506 data-nosnippet>506</a>
+<a href=#507 id=507 data-nosnippet>507</a>    <span class="macro">println!</span>(<span class="string">"get_jwt_response response: {:?}"</span>, full_bytes);
+<a href=#508 id=508 data-nosnippet>508</a>
+<a href=#509 id=509 data-nosnippet>509</a>    <span class="kw">let </span>get_jwt_response: TestIssuerJWTResponse =
+<a href=#510 id=510 data-nosnippet>510</a>        serde_json::from_slice(<span class="kw-2">&amp;</span>full_bytes).map_err(|<span class="kw">_</span>| FastCryptoError::InvalidInput)<span class="question-mark">?</span>;
+<a href=#511 id=511 data-nosnippet>511</a>    <span class="prelude-val">Ok</span>(get_jwt_response)
+<a href=#512 id=512 data-nosnippet>512</a>}
+<a href=#513 id=513 data-nosnippet>513</a>
+<a href=#514 id=514 data-nosnippet>514</a><span class="doccomment">/// The response struct for the test issuer JWT token.
+<a href=#515 id=515 data-nosnippet>515</a></span><span class="attr">#[derive(Debug, Serialize, Deserialize)]
+<a href=#516 id=516 data-nosnippet>516</a></span><span class="kw">pub struct </span>TestIssuerJWTResponse {
+<a href=#517 id=517 data-nosnippet>517</a>    <span class="doccomment">/// JWT token string.
+<a href=#518 id=518 data-nosnippet>518</a>    </span><span class="kw">pub </span>jwt: String,
+<a href=#519 id=519 data-nosnippet>519</a>}
+<a href=#520 id=520 data-nosnippet>520</a>
+<a href=#521 id=521 data-nosnippet>521</a><span class="attr">#[cfg(test)]
+<a href=#522 id=522 data-nosnippet>522</a></span><span class="kw">mod </span>tests {
+<a href=#523 id=523 data-nosnippet>523</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#524 id=524 data-nosnippet>524</a>    <span class="kw">use </span>fastcrypto::encoding::{Base64, Encoding <span class="kw">as _</span>};
+<a href=#525 id=525 data-nosnippet>525</a>
+<a href=#526 id=526 data-nosnippet>526</a>    <span class="attr">#[test]
+<a href=#527 id=527 data-nosnippet>527</a>    </span><span class="kw">fn </span>test_decode_prover_response_v2() {
+<a href=#528 id=528 data-nosnippet>528</a>        <span class="kw">let </span>vectors: serde_json::Value =
+<a href=#529 id=529 data-nosnippet>529</a>            serde_json::from_str(<span class="macro">include_str!</span>(<span class="string">"zklogin_v2_vectors.json"</span>)).unwrap();
+<a href=#530 id=530 data-nosnippet>530</a>        <span class="kw">let </span>find = |prefix: <span class="kw-2">&amp;</span>str| {
+<a href=#531 id=531 data-nosnippet>531</a>            vectors[<span class="string">"zkpBundle"</span>]
+<a href=#532 id=532 data-nosnippet>532</a>                .as_array()
+<a href=#533 id=533 data-nosnippet>533</a>                .unwrap()
+<a href=#534 id=534 data-nosnippet>534</a>                .iter()
+<a href=#535 id=535 data-nosnippet>535</a>                .find(|c| c[<span class="string">"name"</span>].as_str().unwrap().starts_with(prefix))
+<a href=#536 id=536 data-nosnippet>536</a>                .unwrap()
+<a href=#537 id=537 data-nosnippet>537</a>                .clone()
+<a href=#538 id=538 data-nosnippet>538</a>        };
+<a href=#539 id=539 data-nosnippet>539</a>        <span class="kw">let </span>case = find(<span class="string">"dev-v2 prover response:"</span>);
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="kw">let </span>zkp_bundle = case[<span class="string">"expected"</span>][<span class="string">"zkpBundleBcs"</span>].as_str().unwrap();
+<a href=#541 id=541 data-nosnippet>541</a>        <span class="kw">let </span>body = |zkp_bundle: <span class="kw-2">&amp;</span>str| {
+<a href=#542 id=542 data-nosnippet>542</a>            <span class="macro">json!</span>({ <span class="string">"zkpBundleBcs"</span>: zkp_bundle, <span class="string">"enclaveSigs"</span>: [<span class="string">"AAEC"</span>] }).to_string()
+<a href=#543 id=543 data-nosnippet>543</a>        };
+<a href=#544 id=544 data-nosnippet>544</a>        <span class="kw">let </span>decode = |body: <span class="kw-2">&amp;</span>str, max_epoch| decode_prover_response_v2(body.as_bytes(), max_epoch);
+<a href=#545 id=545 data-nosnippet>545</a>
+<a href=#546 id=546 data-nosnippet>546</a>        <span class="comment">// The bundle holds the vector inputs. The decoder ignores `enclaveSigs`.
+<a href=#547 id=547 data-nosnippet>547</a>        </span><span class="kw">let </span>inputs = decode(<span class="kw-2">&amp;</span>body(zkp_bundle), <span class="number">10</span>).unwrap();
+<a href=#548 id=548 data-nosnippet>548</a>        <span class="kw">let </span>expected = serde_json::from_value(case[<span class="string">"inputs"</span>].clone()).unwrap();
+<a href=#549 id=549 data-nosnippet>549</a>        <span class="macro">assert_eq!</span>(inputs, VersionedZkLoginInputs::V2(expected));
+<a href=#550 id=550 data-nosnippet>550</a>
+<a href=#551 id=551 data-nosnippet>551</a>        <span class="comment">// A bundle for another max epoch is refused.
+<a href=#552 id=552 data-nosnippet>552</a>        </span><span class="macro">assert_eq!</span>(
+<a href=#553 id=553 data-nosnippet>553</a>            decode(<span class="kw-2">&amp;</span>body(zkp_bundle), <span class="number">11</span>),
+<a href=#554 id=554 data-nosnippet>554</a>            <span class="prelude-val">Err</span>(FastCryptoError::GeneralError(
+<a href=#555 id=555 data-nosnippet>555</a>                <span class="string">"The V2 zkp bundle has a different max epoch"</span>.to_string()
+<a href=#556 id=556 data-nosnippet>556</a>            ))
+<a href=#557 id=557 data-nosnippet>557</a>        );
+<a href=#558 id=558 data-nosnippet>558</a>
+<a href=#559 id=559 data-nosnippet>559</a>        <span class="comment">// Base64 without padding, an extra byte and the old response fields are refused.
+<a href=#560 id=560 data-nosnippet>560</a>        </span><span class="kw">let </span>refused = |body: <span class="kw-2">&amp;</span>str, prefix: <span class="kw-2">&amp;</span>str| <span class="kw">match </span>decode(body, <span class="number">10</span>) {
+<a href=#561 id=561 data-nosnippet>561</a>            <span class="prelude-val">Err</span>(FastCryptoError::GeneralError(message)) =&gt; <span class="macro">assert!</span>(message.starts_with(prefix)),
+<a href=#562 id=562 data-nosnippet>562</a>            other =&gt; <span class="macro">panic!</span>(<span class="string">"expected an error that starts with {prefix:?}, got {other:?}"</span>),
+<a href=#563 id=563 data-nosnippet>563</a>        };
+<a href=#564 id=564 data-nosnippet>564</a>        <span class="comment">// The dev-v2 bundle is 264 bytes, so its base64 has no padding. This bundle has padding.
+<a href=#565 id=565 data-nosnippet>565</a>        </span><span class="kw">let </span>padded = find(<span class="string">"non-ASCII header:"</span>)[<span class="string">"expected"</span>][<span class="string">"zkpBundleBcs"</span>]
+<a href=#566 id=566 data-nosnippet>566</a>            .as_str()
+<a href=#567 id=567 data-nosnippet>567</a>            .unwrap()
+<a href=#568 id=568 data-nosnippet>568</a>            .to_string();
+<a href=#569 id=569 data-nosnippet>569</a>        <span class="macro">assert!</span>(padded.ends_with(<span class="string">'='</span>));
+<a href=#570 id=570 data-nosnippet>570</a>        <span class="macro">assert!</span>(decode(<span class="kw-2">&amp;</span>body(<span class="kw-2">&amp;</span>padded), <span class="number">10</span>).is_ok());
+<a href=#571 id=571 data-nosnippet>571</a>        refused(
+<a href=#572 id=572 data-nosnippet>572</a>            <span class="kw-2">&amp;</span>body(padded.trim_end_matches(<span class="string">'='</span>)),
+<a href=#573 id=573 data-nosnippet>573</a>            <span class="string">"Invalid V2 prover response"</span>,
+<a href=#574 id=574 data-nosnippet>574</a>        );
+<a href=#575 id=575 data-nosnippet>575</a>        <span class="kw">let </span><span class="kw-2">mut </span>extra = Base64::decode(zkp_bundle).unwrap();
+<a href=#576 id=576 data-nosnippet>576</a>        extra.push(<span class="number">0</span>);
+<a href=#577 id=577 data-nosnippet>577</a>        refused(<span class="kw-2">&amp;</span>body(<span class="kw-2">&amp;</span>Base64::encode(extra)), <span class="string">"Invalid V2 zkp bundle"</span>);
+<a href=#578 id=578 data-nosnippet>578</a>        refused(
+<a href=#579 id=579 data-nosnippet>579</a>            <span class="kw-2">&amp;</span><span class="macro">json!</span>({ <span class="string">"compressedProof"</span>: case[<span class="string">"inputs"</span>][<span class="string">"compressedProof"</span>] }).to_string(),
+<a href=#580 id=580 data-nosnippet>580</a>            <span class="string">"Invalid V2 prover response"</span>,
+<a href=#581 id=581 data-nosnippet>581</a>        );
+<a href=#582 id=582 data-nosnippet>582</a>    }
+<a href=#583 id=583 data-nosnippet>583</a>
+<a href=#584 id=584 data-nosnippet>584</a>    <span class="attr">#[test]
+<a href=#585 id=585 data-nosnippet>585</a>    </span><span class="kw">fn </span>test_v2_seed_claims() {
+<a href=#586 id=586 data-nosnippet>586</a>        <span class="kw">let </span>validate = |payload: <span class="kw-2">&amp;</span>str| {
+<a href=#587 id=587 data-nosnippet>587</a>            <span class="kw">let </span>encoded = Base64UrlUnpadded::encode_string(payload.as_bytes());
+<a href=#588 id=588 data-nosnippet>588</a>            validate_v2_seed_claims(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"header.{encoded}.signature"</span>))
+<a href=#589 id=589 data-nosnippet>589</a>        };
+<a href=#590 id=590 data-nosnippet>590</a>        <span class="macro">assert!</span>(validate(<span class="string">r#"{"sub":"user/1","aud":"app","iss":"https:\/\/issuer"}"#</span>).is_ok());
+<a href=#591 id=591 data-nosnippet>591</a>        <span class="comment">// Escapes in unrelated keys (like Slack's custom claims) are allowed.
+<a href=#592 id=592 data-nosnippet>592</a>        </span><span class="macro">assert!</span>(
+<a href=#593 id=593 data-nosnippet>593</a>            validate(<span class="string">r#"{"https:\/\/slack.com\/team_id":"T1","sub":"user","aud":"app"}"#</span>).is_ok()
+<a href=#594 id=594 data-nosnippet>594</a>        );
+<a href=#595 id=595 data-nosnippet>595</a>        <span class="comment">// Exact circuit length limits for sub (128) and aud (173) are accepted.
+<a href=#596 id=596 data-nosnippet>596</a>        </span><span class="kw">let </span>max_sub = <span class="string">"s"</span>.repeat(V2_MAX_KC_VALUE_LEN);
+<a href=#597 id=597 data-nosnippet>597</a>        <span class="kw">let </span>max_aud = <span class="string">"a"</span>.repeat(V2_MAX_AUD_VALUE_LEN);
+<a href=#598 id=598 data-nosnippet>598</a>        <span class="macro">assert!</span>(validate(<span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">r#"{{"sub":"{max_sub}","aud":"{max_aud}"}}"#</span>)).is_ok());
+<a href=#599 id=599 data-nosnippet>599</a>
+<a href=#600 id=600 data-nosnippet>600</a>        <span class="kw">for </span>payload <span class="kw">in </span>[
+<a href=#601 id=601 data-nosnippet>601</a>            <span class="string">r#"{"sub":"user\/1","aud":"app"}"#</span>,
+<a href=#602 id=602 data-nosnippet>602</a>            <span class="string">r#"{"sub":"user","aud":"\u0041pp"}"#</span>,
+<a href=#603 id=603 data-nosnippet>603</a>            <span class="string">r#"{"\u0073ub":"user","aud":"app"}"#</span>,
+<a href=#604 id=604 data-nosnippet>604</a>            <span class="string">r#"{"sub":"user","\u0061ud":"app"}"#</span>,
+<a href=#605 id=605 data-nosnippet>605</a>            <span class="string">r#" {"sub":"user","aud":"app"}"#</span>,
+<a href=#606 id=606 data-nosnippet>606</a>            <span class="string">r#"{"sub":"","aud":"app"}"#</span>,
+<a href=#607 id=607 data-nosnippet>607</a>            <span class="string">r#"{"sub":"user","aud":""}"#</span>,
+<a href=#608 id=608 data-nosnippet>608</a>            <span class="string">r#"{"sub":"user","aud":["app"]}"#</span>,
+<a href=#609 id=609 data-nosnippet>609</a>            <span class="string">r#"{"sub":"user","sub":"other","aud":"app"}"#</span>,
+<a href=#610 id=610 data-nosnippet>610</a>            <span class="string">r#"{"sub":"user","aud":"app","aud":"other"}"#</span>,
+<a href=#611 id=611 data-nosnippet>611</a>            <span class="string">r#"["user","app"]"#</span>,
+<a href=#612 id=612 data-nosnippet>612</a>            <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">r#"{{"sub":"{max_sub}x","aud":"app"}}"#</span>),
+<a href=#613 id=613 data-nosnippet>613</a>            <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">r#"{{"sub":"user","aud":"{max_aud}x"}}"#</span>),
+<a href=#614 id=614 data-nosnippet>614</a>        ] {
+<a href=#615 id=615 data-nosnippet>615</a>            <span class="macro">assert_eq!</span>(
+<a href=#616 id=616 data-nosnippet>616</a>                validate(payload),
+<a href=#617 id=617 data-nosnippet>617</a>                <span class="prelude-val">Err</span>(FastCryptoError::InvalidInput),
+<a href=#618 id=618 data-nosnippet>618</a>                <span class="string">"{payload}"
+<a href=#619 id=619 data-nosnippet>619</a>            </span>);
+<a href=#620 id=620 data-nosnippet>620</a>        }
+<a href=#621 id=621 data-nosnippet>621</a>    }
+<a href=#622 id=622 data-nosnippet>622</a>}
 </code></pre></div></section></main></body></html>
