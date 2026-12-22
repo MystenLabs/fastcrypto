@@ -7,14 +7,15 @@
         "ephemeralPublicKey is flagged: the Sui scheme flag byte, then the key bytes.",
         "ephPubkeyHash is Blake2b-256(ephemeralPublicKey). It equals the Sui address of the key. The /v2 prover request sends it, and the nonce hashes it.",
         "keyClaimValue and aud are the raw JWT bytes between the quotes. zkLogin does not support a JSON escape in them: a client must reject such a value. iss is decoded.",
-        "address is Blake2b-256(0x08 || 0x00 || len(iss) as 1 byte || iss || secondSignatureKind || addressSeedSha256), with the decoded iss (0x00 = V2 inner version; secondSignatureKind: 0x00 = None (default when omitted, e.g. login cases), 0x01 = Enclave).",
+        "address is Blake2b-256(0x08 || len(iss) as 1 byte || iss || secondSignatureKind || addressSeedSha256), with the decoded iss (secondSignatureKind: 0x00 = None (default when omitted, e.g. login cases), 0x01 = Enclave). The authenticator version byte (0x00 for V2) is not in it.",
         "login: jwt is signed with an insecure dev RSA key, not the issuer's key. jwk is its public key, with n and e in unpadded base64url.",
         "login: a client (TS SDK) reads inputs and must produce expected.ephPubkeyHash, expected.nonce, expected.addressSeedSha256, and expected.address.",
-        "login: a verifier (fastcrypto, Sui, Rust SDK) reads expected.extIssAscii, expected.headerJson, and expected.addressSeedSha256 as the signature fields, with ephemeralPublicKey, maxEpoch, and jwk. It must produce expected.ephPubkeyHash, expected.iss, expected.address, and expected.publicInputsHash. These field names are the names in the /v2 prover response.",
+        "login: a verifier (fastcrypto, Sui, Rust SDK) reads expected.extIssAscii, expected.headerJson, and expected.addressSeedSha256 as the signature fields, with ephemeralPublicKey, maxEpoch, and jwk. It must produce expected.ephPubkeyHash, expected.iss, expected.address, and expected.publicInputsHash. These are fields of the zkp bundle (section zkpBundle).",
         "login: expected.headerJson is the decoded JWT header. A verifier encodes it as unpadded base64url for the transcript.",
         "The name of each case says what it tests and why it is in the file.",
         "Optional cases may be skipped. A consumer that runs one must match it or throw an error.",
-        "proofPoints: inputs.proofPoints is the decimal proof from rapidsnark. expected.compressedProof is the 128-byte compressed proof that the prover returns: a || b || c in the arkworks compressed form."
+        "proofPoints: inputs.proofPoints is the decimal proof from rapidsnark. expected.compressedProof is the 128-byte compressed proof that the zkp bundle holds: a || b || c in the arkworks compressed form.",
+        "zkpBundle: inputs are the fields of a zkp bundle. expected.zkpBundleBcs is the /v2 response field: padded standard base64 of BCS(VersionedZkLoginInputs::V2). Its first byte is the zkp bundle flag 0x00. A signature holds the bytes after a ULEB128 length prefix."
     ],
     "nonce": [
         {
@@ -103,7 +104,7 @@
             },
             "expected": {
                 "addressSeedSha256": "0x74b2f52bef9d0f67b24353bea8a53863b7ab16bf2486969900160f02881bf3da",
-                "address": "0x10f755dde9ca7529e7eee6052b4f6aa878494ace67fcdd1f4feea493eb9f23c9"
+                "address": "0x01bf45d488dad7403d3276c71a39603b75839d1f6e7a20145222f698773cb69a"
             }
         },
         {
@@ -118,7 +119,7 @@
             },
             "expected": {
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
-                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8"
+                "address": "0x942c4ef10bc3249f419d3fe36f350ccab42485887eceea91f340b11a5d27f620"
             }
         },
         {
@@ -133,7 +134,7 @@
             },
             "expected": {
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
-                "address": "0x1bb11c4db71c18cfd06d564ada2a12c03f2dbe4b854d8251fa34b36e66af6875"
+                "address": "0xc2d941d112ccfdf283066831dbb3a86739cabc7ffa1fba932801f81a041453a0"
             }
         },
         {
@@ -148,7 +149,7 @@
             },
             "expected": {
                 "addressSeedSha256": "0x4b8f4ea84fd3d21c73ebd43017c335dcffa80cc54dd64baa8fbc56813f89b76b",
-                "address": "0x162f0ce93704ce0c1bf9fff9381a65cf70527c821fe821f7c9836f3271a07d3b"
+                "address": "0xe0133380a346e0c345ea888d67b894191dabb38f0e8f4363c80ba688b09c2239"
             }
         },
         {
@@ -163,7 +164,7 @@
             },
             "expected": {
                 "addressSeedSha256": "0xc92e49dd1e7ccada74132d02c40f75f0571e71b689c4953c7ef533aa4e959b0d",
-                "address": "0xd6f0e490bfafb78eb1d9c5aa815f88574587019d2c11850c8c1793db6a80a52f"
+                "address": "0xbc3c5f97a6c82bdc581e4baea4544c440250a3ccc811fc44a1b763440c18edd7"
             }
         }
     ],
@@ -190,7 +191,7 @@
                 "nonce": "mBNPLFgtTt09eT8GBLm81cAg90U",
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
                 "iss": "https://accounts.google.com",
-                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8",
+                "address": "0x942c4ef10bc3249f419d3fe36f350ccab42485887eceea91f340b11a5d27f620",
                 "extIssAscii": "\"iss\":\"https://accounts.google.com\",",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "7250523904015869687794863291108549397631832542858895392128205495481422169089"
@@ -218,7 +219,7 @@
                 "nonce": "ZN64jUXWO8S47n7ylY_Mf6e0iWM",
                 "addressSeedSha256": "0xc2e61e54bc8a94513037a065a754c6a2056396cf52f09a647f39662b17116341",
                 "iss": "https://www.facebook.com",
-                "address": "0x6568d6495f98b82427ed6c050e7588d02acd858cefaa74d06587bd5eed9d835f",
+                "address": "0x6e96aba783353a2644e13d9399cbfbb44174191e6d4d5150e3b8cb2a56ce0a8e",
                 "extIssAscii": "\"iss\":\"https:\\/\\/www.facebook.com\",",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "4314447150568954324969586381731420673925611144572695185016404589691970113078"
@@ -246,7 +247,7 @@
                 "nonce": "mBNPLFgtTt09eT8GBLm81cAg90U",
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
                 "iss": "https://accounts.google.com",
-                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8",
+                "address": "0x942c4ef10bc3249f419d3fe36f350ccab42485887eceea91f340b11a5d27f620",
                 "extIssAscii": "\"iss\":\"https://accounts.google.com\"}",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "3947405751512760774954563728114555137674359312239936663476524325893642760405"
@@ -274,7 +275,7 @@
                 "nonce": "mBNPLFgtTt09eT8GBLm81cAg90U",
                 "addressSeedSha256": "0x9cc3f268a954bea9fa4826645b269e172f0f59317e70352d99b1831e0abc119d",
                 "iss": "https://accounts.google.com",
-                "address": "0x203fd58301a3777758e7017035c6f263affbc122866bd1a6c78e22a7a1e7a8f8",
+                "address": "0x942c4ef10bc3249f419d3fe36f350ccab42485887eceea91f340b11a5d27f620",
                 "extIssAscii": "\"iss\" : \"https://accounts.google.com\" ,",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"zklogin-v2-vectors-2048\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "3709773970114002583045695143246662127057305339683457771677429011251686206204"
@@ -302,7 +303,7 @@
                 "nonce": "nWHKYQXgJt4DBLwgHiaOYD6gSZ8",
                 "addressSeedSha256": "0x0684ece9a43c9c9a6f9ac37a1b22cead6ca1c37ee7bd48a1b40e535cb3e1ee1b",
                 "iss": "https://iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
-                "address": "0x1bc18ed6d4c22903ac692759c81e518028f98465b1cd01c8b1941abe7f4b9204",
+                "address": "0x246d4fe65250842ea2b05470a20b3a332c179dc4eb3d8070e88acb108d92b87a",
                 "extIssAscii": "\"iss\":\"https://iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\",",
                 "headerJson": "{\"alg\":\"RS256\",\"kid\":\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\",\"typ\":\"JWT\"}",
                 "publicInputsHash": "13519985140704536742737664150353467554716806895655856119547372715007386662550"
@@ -477,6 +478,47 @@
             },
             "expected": {
                 "compressedProof": "0xd3cf876dc108c2d3a81c8716a91678d9851518685b04859b021a132ee74406037663395f67581b33effdca76c9428ab850e158dfd94096c6a3a73921e3ac46251ecfb90e2de05cdc1a97265b46f04da0ae5c21c51aebccb59656ae8330b494a9a93f16faa7a849e89ca35389d8dee46243772b760402bc66f7e0fe0edf39c117"
+            }
+        }
+    ],
+    "zkpBundle": [
+        {
+            "name": "dev-v2 prover response: fastcrypto verifies this proof with max epoch 10",
+            "inputs": {
+                "compressedProof": "0xc3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a41070523080a2c6c0cd485d80bd860c2691ba919ed34ad94f1a9370d09b105ac",
+                "extIssAscii": "\"iss\":\"https://jwt-tester.mystenlabs.com\",",
+                "headerJson": "{\"kid\":\"sui-key-id-8192\",\"typ\":\"JWT\",\"alg\":\"RS256\"}",
+                "addressSeedSha256": "0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7",
+                "maxEpoch": "10"
+            },
+            "expected": {
+                "zkpBundleBcs": "AMPPZ+mIisaNMvR6DL1/WPM7scQ0o9VTMOdxsaaOxqCo5DBYf9nYFikm4mzq/uCmRheE2a2eQu98ZZFjs/ANRwf92WVR/BKDsKTBvSS/bpcnovg7BnHMG9uEF46jtVW1ikEHBSMICixsDNSF2AvYYMJpG6kZ7TStlPGpNw0JsQWsKiJpc3MiOiJodHRwczovL2p3dC10ZXN0ZXIubXlzdGVubGFicy5jb20iLDN7ImtpZCI6InN1aS1rZXktaWQtODE5MiIsInR5cCI6IkpXVCIsImFsZyI6IlJTMjU2In080QojCqcqqF92r7pjeFpGwz78TbY/HORiHQ4x8EYW5woAAAAAAAAA"
+            }
+        },
+        {
+            "name": "maximum sizes: 2-byte lengths for extIssAscii and headerJson, and the largest max epoch",
+            "inputs": {
+                "compressedProof": "0xc3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a41070523080a2c6c0cd485d80bd860c2691ba919ed34ad94f1a9370d09b105ac",
+                "extIssAscii": "\"iss\":\"https://iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\",",
+                "headerJson": "{\"alg\":\"RS256\",\"kid\":\"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\",\"typ\":\"JWT\"}",
+                "addressSeedSha256": "0x0684ece9a43c9c9a6f9ac37a1b22cead6ca1c37ee7bd48a1b40e535cb3e1ee1b",
+                "maxEpoch": "18446744073709551615"
+            },
+            "expected": {
+                "zkpBundleBcs": "AMPPZ+mIisaNMvR6DL1/WPM7scQ0o9VTMOdxsaaOxqCo5DBYf9nYFikm4mzq/uCmRheE2a2eQu98ZZFjs/ANRwf92WVR/BKDsKTBvSS/bpcnovg7BnHMG9uEF46jtVW1ikEHBSMICixsDNSF2AvYYMJpG6kZ7TStlPGpNw0JsQWsrgEiaXNzIjoiaHR0cHM6Ly9paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpIiztAXsiYWxnIjoiUlMyNTYiLCJraWQiOiJra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2siLCJ0eXAiOiJKV1QifQaE7OmkPJyab5rDehsizq1socN+571IobQOU1yz4e4b//////////8="
+            }
+        },
+        {
+            "name": "non-ASCII header: the length of headerJson counts UTF-8 bytes, not characters",
+            "inputs": {
+                "compressedProof": "0xc3cf67e9888ac68d32f47a0cbd7f58f33bb1c434a3d55330e771b1a68ec6a0a8e430587fd9d8162926e26ceafee0a6461784d9ad9e42ef7c659163b3f00d4707fdd96551fc1283b0a4c1bd24bf6e9727a2f83b0671cc1bdb84178ea3b555b58a41070523080a2c6c0cd485d80bd860c2691ba919ed34ad94f1a9370d09b105ac",
+                "extIssAscii": "\"iss\":\"https://jwt-tester.mystenlabs.com\",",
+                "headerJson": "{\"alg\":\"RS256\",\"kid\":\"clé-ü-鍵\",\"typ\":\"JWT\"}",
+                "addressSeedSha256": "0x3cd10a230aa72aa85f76afba63785a46c33efc4db63f1ce4621d0e31f04616e7",
+                "maxEpoch": "10"
+            },
+            "expected": {
+                "zkpBundleBcs": "AMPPZ+mIisaNMvR6DL1/WPM7scQ0o9VTMOdxsaaOxqCo5DBYf9nYFikm4mzq/uCmRheE2a2eQu98ZZFjs/ANRwf92WVR/BKDsKTBvSS/bpcnovg7BnHMG9uEF46jtVW1ikEHBSMICixsDNSF2AvYYMJpG6kZ7TStlPGpNw0JsQWsKiJpc3MiOiJodHRwczovL2p3dC10ZXN0ZXIubXlzdGVubGFicy5jb20iLC97ImFsZyI6IlJTMjU2Iiwia2lkIjoiY2zDqS3DvC3pjbUiLCJ0eXAiOiJKV1QifTzRCiMKpyqoX3avumN4WkbDPvxNtj8c5GIdDjHwRhbnCgAAAAAAAAA="
             }
         }
     ]

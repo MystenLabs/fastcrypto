@@ -207,30 +207,16 @@ mod zklogin_benches {
         let inputs = VersionedZkLoginInputs::V2(
             serde_json::from_value(fixture["response"].clone()).unwrap(),
         );
-        let max_epoch = fixture["maxEpoch"].as_u64().unwrap();
         let eph_pubkey = Base64::decode(fixture["ephemeralPublicKey"].as_str().unwrap()).unwrap();
         let eph_pubkey_hash = Blake2b256::digest(&eph_pubkey).digest;
 
         // Sanity check that the fixture verifies before benchmarking.
-        verify_versioned_zk_login(
-            &inputs,
-            max_epoch,
-            &eph_pubkey_hash,
-            &map,
-            &ZkLoginEnv::Test,
-        )
-        .unwrap();
+        verify_versioned_zk_login(&inputs, &eph_pubkey_hash, &map, &ZkLoginEnv::Test).unwrap();
 
         c.bench_function("verify_zk_login_v2/verify", move |b| {
             b.iter(|| {
-                verify_versioned_zk_login(
-                    &inputs,
-                    max_epoch,
-                    &eph_pubkey_hash,
-                    &map,
-                    &ZkLoginEnv::Test,
-                )
-                .unwrap()
+                verify_versioned_zk_login(&inputs, &eph_pubkey_hash, &map, &ZkLoginEnv::Test)
+                    .unwrap()
             })
         });
     }

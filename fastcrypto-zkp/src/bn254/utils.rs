@@ -394,13 +394,24 @@ fn validate_v2_seed_claims(jwt: &str) -> FastCryptoResult<()> {
     Ok(())
 }
 
+/// The JSON body of a `/v2` prover response. Other fields, such as `enclaveSigs`, are ignored.
+#[serde_with::serde_as]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProverResponseV2 {
+    /// Padded standard base64 of the BCS of [`VersionedZkLoginInputs`].
+    #[serde_as(as = "fastcrypto::encoding::Base64")]
+    zkp_bundle_bcs: Vec<u8>,
+}
+
 /// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
 ///
 /// Pass the same ephemeral public key hash, epoch, and randomness used for [`get_nonce_v2`].
 ///
-/// This decodes the prover response. To check that it matches the request, compare its header and
-/// extended issuer claim with the original JWT. Compare its address seed with the seed recomputed
-/// from the JWT claims, the `sub` claim name, and the salt.
+/// This decodes the zkp bundle of the prover response and checks its max epoch. To check that it
+/// matches the rest of the request, compare its header and extended issuer claim with the original
+/// JWT. Compare its address seed with the seed recomputed from the JWT claims, the `sub` claim
+/// name, and the salt.
 pub async fn get_proof_v2(
     client: &Client,
     jwt_token: &str,
@@ -427,10 +438,28 @@ pub async fn get_proof_v2(
         .map_err(|e| {
             FastCryptoError::GeneralError(format!("V2 prover request failed: {}", e.without_url()))
         })?;
-    let inputs = response.json().await.map_err(|e| {
+    let body = response.bytes().await.map_err(|e| {
         FastCryptoError::GeneralError(format!("Invalid V2 prover response: {}", e.without_url()))
     })?;
-    Ok(VersionedZkLoginInputs::V2(inputs))
+    decode_prover_response_v2(&body, max_epoch)
+}
+
+/// Decode the JSON body of a `/v2` prover response to its zkp bundle.
+/// Refuse a bundle whose max epoch is not `max_epoch`.
+fn decode_prover_response_v2(
+    body: &[u8],
+    max_epoch: u64,
+) -> FastCryptoResult<VersionedZkLoginInputs> {
+    let response: ProverResponseV2 = serde_json::from_slice(body)
+        .map_err(|e| FastCryptoError::GeneralError(format!("Invalid V2 prover response: {e}")))?;
+    let inputs: VersionedZkLoginInputs = bcs::from_bytes(&response.zkp_bundle_bcs)
+        .map_err(|e| FastCryptoError::GeneralError(format!("Invalid V2 zkp bundle: {e}")))?;
+    if inputs.max_epoch() != max_epoch {
+        return Err(FastCryptoError::GeneralError(
+            "The V2 zkp bundle has a different max epoch".to_string(),
+        ));
+    }
+    Ok(inputs)
 }
 
 /// Given a `flag || pk_bytes` byte string of length 33 to 47, returns two `Bn254Fr` obtained
@@ -492,6 +521,65 @@ pub struct TestIssuerJWTResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastcrypto::encoding::{Base64, Encoding as _};
+
+    #[test]
+    fn test_decode_prover_response_v2() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("zklogin_v2_vectors.json")).unwrap();
+        let find = |prefix: &str| {
+            vectors["zkpBundle"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["name"].as_str().unwrap().starts_with(prefix))
+                .unwrap()
+                .clone()
+        };
+        let case = find("dev-v2 prover response:");
+        let zkp_bundle = case["expected"]["zkpBundleBcs"].as_str().unwrap();
+        let body = |zkp_bundle: &str| {
+            json!({ "zkpBundleBcs": zkp_bundle, "enclaveSigs": ["AAEC"] }).to_string()
+        };
+        let decode = |body: &str, max_epoch| decode_prover_response_v2(body.as_bytes(), max_epoch);
+
+        // The bundle holds the vector inputs. The decoder ignores `enclaveSigs`.
+        let inputs = decode(&body(zkp_bundle), 10).unwrap();
+        let expected = serde_json::from_value(case["inputs"].clone()).unwrap();
+        assert_eq!(inputs, VersionedZkLoginInputs::V2(expected));
+
+        // A bundle for another max epoch is refused.
+        assert_eq!(
+            decode(&body(zkp_bundle), 11),
+            Err(FastCryptoError::GeneralError(
+                "The V2 zkp bundle has a different max epoch".to_string()
+            ))
+        );
+
+        // Base64 without padding, an extra byte and the old response fields are refused.
+        let refused = |body: &str, prefix: &str| match decode(body, 10) {
+            Err(FastCryptoError::GeneralError(message)) => assert!(message.starts_with(prefix)),
+            other => panic!("expected an error that starts with {prefix:?}, got {other:?}"),
+        };
+        // The dev-v2 bundle is 264 bytes, so its base64 has no padding. This bundle has padding.
+        let padded = find("non-ASCII header:")["expected"]["zkpBundleBcs"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(padded.ends_with('='));
+        assert!(decode(&body(&padded), 10).is_ok());
+        refused(
+            &body(padded.trim_end_matches('=')),
+            "Invalid V2 prover response",
+        );
+        let mut extra = Base64::decode(zkp_bundle).unwrap();
+        extra.push(0);
+        refused(&body(&Base64::encode(extra)), "Invalid V2 zkp bundle");
+        refused(
+            &json!({ "compressedProof": case["inputs"]["compressedProof"] }).to_string(),
+            "Invalid V2 prover response",
+        );
+    }
 
     #[test]
     fn test_v2_seed_claims() {

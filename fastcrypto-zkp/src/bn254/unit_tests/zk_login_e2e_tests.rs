@@ -81,23 +81,13 @@ async fn prove_and_verify_v2(
             .unwrap()
             .into_iter()
             .collect();
-    assert!(verify_versioned_zk_login(
-        &inputs,
-        max_epoch,
-        &eph_pubkey_hash,
-        &all_jwk,
-        &ZkLoginEnv::Test,
-    )
-    .is_ok());
+    assert!(
+        verify_versioned_zk_login(&inputs, &eph_pubkey_hash, &all_jwk, &ZkLoginEnv::Test,).is_ok()
+    );
     // No production V2 key exists yet.
-    assert!(verify_versioned_zk_login(
-        &inputs,
-        max_epoch,
-        &eph_pubkey_hash,
-        &all_jwk,
-        &ZkLoginEnv::Prod,
-    )
-    .is_err());
+    assert!(
+        verify_versioned_zk_login(&inputs, &eph_pubkey_hash, &all_jwk, &ZkLoginEnv::Prod,).is_err()
+    );
 }
 
 #[tokio::test]
