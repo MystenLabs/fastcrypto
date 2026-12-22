@@ -863,6 +863,7 @@ fn test_v2_proof_points_wire_formats() {
         + 32
         + 8;
     assert_eq!(bytes.len(), expected_len);
+    assert_eq!(bytes[bytes.len() - 8..], 10u64.to_le_bytes());
     let decoded: ZkLoginInputsV2 = bcs::from_bytes(&bytes).unwrap();
     assert_eq!(&decoded.proof, proof);
     assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
@@ -1334,7 +1335,8 @@ fn test_v2_issuer_and_modulus_size_limits() {
 
 #[test]
 fn test_verify_dev_v2_prover_response_with_2048_bit_key() {
-    // Captured from prover-dev /v2 with a JWT from the 2048-bit test issuer.
+    // The JSON form of the inputs that prover-dev /v2 returned for a JWT from the 2048-bit test
+    // issuer, with max epoch 10.
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("zklogin_v2_proof_2048.json")).unwrap();
     let iss = fixture["issuer"].as_str().unwrap();
@@ -1417,7 +1419,12 @@ fn test_verify_dev_v2_prover_response() {
     // A different max epoch changes the public input.
     let mut tampered: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
     tampered["maxEpoch"] = "11".into();
-    assert!(verify(&parse(&tampered.to_string()), &ZkLoginEnv::Test).is_err());
+    assert_eq!(
+        verify(&parse(&tampered.to_string()), &ZkLoginEnv::Test),
+        Err(FastCryptoError::GeneralError(
+            "Groth16 proof verify failed".to_string()
+        ))
+    );
 
     // A different address seed changes the public input.
     let mut tampered: serde_json::Value = serde_json::from_str(DEV_V2_PROVER_RESPONSE).unwrap();
