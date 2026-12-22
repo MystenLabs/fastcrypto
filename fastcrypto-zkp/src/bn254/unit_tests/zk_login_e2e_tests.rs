@@ -89,7 +89,7 @@ async fn prove_and_verify_v2(
         &ZkLoginEnv::Test,
     )
     .is_ok());
-    // No production V2 key exists yet.
+    // A dev-v2 proof must not verify against the production V2 key.
     assert!(verify_versioned_zk_login(
         &inputs,
         max_epoch,
