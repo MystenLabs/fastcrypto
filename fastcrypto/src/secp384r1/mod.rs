@@ -25,6 +25,7 @@
 //! ```
 
 mod jacobian;
+mod modinv;
 mod wnaf;
 
 use crate::error::FastCryptoError::{InputLengthWrong, InvalidInput, InvalidSignature};
@@ -357,10 +358,10 @@ impl Signer<Secp384r1Signature> for Secp384r1KeyPair {
 /// computation does not need to be constant time.
 mod msm {
     use super::jacobian::{double_scalar_mul, Affine};
+    use super::modinv::invert_vartime;
     use crate::error::FastCryptoError;
     use p384::ecdsa::Signature;
     use p384::elliptic_curve::bigint::CheckedAdd;
-    use p384::elliptic_curve::ops::Invert;
     use p384::elliptic_curve::ops::Reduce;
     use p384::elliptic_curve::Curve;
     use p384::{AffinePoint, FieldBytes, NistP384, Scalar, U384};
@@ -375,7 +376,7 @@ mod msm {
         let z = <Scalar as Reduce<U384>>::reduce_bytes(digest);
         // r and s are non-zero, which Signature::from_slice checks.
         let (r, s) = sig.split_scalars();
-        let s_inv = *s.invert_vartime();
+        let s_inv = invert_vartime(&s);
         let u1 = z * s_inv;
         let u2 = *r * s_inv;
         // A public key is not the identity, so it has affine coordinates.
