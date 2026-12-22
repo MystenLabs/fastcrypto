@@ -394,13 +394,24 @@ fn validate_v2_seed_claims(jwt: &str) -> FastCryptoResult<()> {
     Ok(())
 }
 
+/// The JSON body of a `/v2` prover response. Other fields, such as `enclaveSigs`, are ignored.
+#[serde_with::serde_as]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProverResponseV2 {
+    /// Padded standard base64 of the BCS of [`VersionedZkLoginInputs`].
+    #[serde_as(as = "fastcrypto::encoding::Base64")]
+    zkp_bundle_bcs: Vec<u8>,
+}
+
 /// Request versioned zkLogin V2 inputs from a prover's `/v2` endpoint using the `sub` claim.
 ///
 /// Pass the same ephemeral public key hash, epoch, and randomness used for [`get_nonce_v2`].
 ///
-/// This decodes the prover response. To check that it matches the request, compare its header and
-/// extended issuer claim with the original JWT. Compare its address seed with the seed recomputed
-/// from the JWT claims, the `sub` claim name, and the salt.
+/// This decodes the zkp bundle of the prover response and checks its max epoch. To check that it
+/// matches the rest of the request, compare its header and extended issuer claim with the original
+/// JWT. Compare its address seed with the seed recomputed from the JWT claims, the `sub` claim
+/// name, and the salt.
 pub async fn get_proof_v2(
     client: &Client,
     jwt_token: &str,
@@ -427,10 +438,17 @@ pub async fn get_proof_v2(
         .map_err(|e| {
             FastCryptoError::GeneralError(format!("V2 prover request failed: {}", e.without_url()))
         })?;
-    let inputs = response.json().await.map_err(|e| {
+    let response: ProverResponseV2 = response.json().await.map_err(|e| {
         FastCryptoError::GeneralError(format!("Invalid V2 prover response: {}", e.without_url()))
     })?;
-    Ok(VersionedZkLoginInputs::V2(inputs))
+    let inputs: VersionedZkLoginInputs = bcs::from_bytes(&response.zkp_bundle_bcs)
+        .map_err(|e| FastCryptoError::GeneralError(format!("Invalid V2 zkp bundle: {e}")))?;
+    if inputs.max_epoch() != max_epoch {
+        return Err(FastCryptoError::GeneralError(
+            "The V2 zkp bundle has a different max epoch".to_string(),
+        ));
+    }
+    Ok(inputs)
 }
 
 /// Given a `flag || pk_bytes` byte string of length 33 to 47, returns two `Bn254Fr` obtained

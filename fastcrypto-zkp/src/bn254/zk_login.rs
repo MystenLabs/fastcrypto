@@ -695,6 +695,10 @@ pub struct ZkLoginInputsV2 {
     #[serde_as(as = "serde_with::IfIsHumanReadable<fastcrypto::encoding::Hex>")]
     #[schemars(with = "String")]
     address_seed_sha256: [u8; 32],
+    /// The last epoch of the ephemeral key, represented in JSON as a decimal string.
+    #[serde_as(as = "serde_with::IfIsHumanReadable<serde_with::DisplayFromStr>")]
+    #[schemars(with = "String")]
+    max_epoch: u64,
 }
 
 impl ZkLoginInputsV2 {
@@ -714,10 +718,8 @@ impl ZkLoginInputsV2 {
         &self,
         eph_pubkey_hash: &[u8; 32],
         modulus: &[u8],
-        max_epoch: u64,
     ) -> Result<Bn254Fr, FastCryptoError> {
-        let transcript =
-            self.encode_public_inputs_transcript(eph_pubkey_hash, modulus, max_epoch)?;
+        let transcript = self.encode_public_inputs_transcript(eph_pubkey_hash, modulus)?;
         Ok(Bn254Fr::from_be_bytes_mod_order(&sha256_low_253(
             &transcript,
         )))
@@ -748,6 +750,11 @@ impl ZkLoginInputsV2 {
         &self.address_seed_sha256
     }
 
+    /// Return the last epoch of the ephemeral key. The proof binds this value.
+    pub fn max_epoch(&self) -> u64 {
+        self.max_epoch
+    }
+
     /// Append the 32-byte key commitment, 32-byte address seed, and big-endian epoch.
     /// Prefix the issuer and unpadded base64url header with their original lengths
     /// as big-endian u16s, then right-pad each field to its circuit width.
@@ -756,7 +763,6 @@ impl ZkLoginInputsV2 {
         &self,
         eph_pubkey_hash: &[u8; 32],
         modulus: &[u8],
-        max_epoch: u64,
     ) -> FastCryptoResult<Vec<u8>> {
         let config = CircuitVersion::V2.config();
         let max_modulus_len = usize::from(config.max_rsa_bits / 8);
@@ -767,7 +773,7 @@ impl ZkLoginInputsV2 {
         let mut transcript = Vec::new();
         transcript.extend_from_slice(eph_pubkey_hash);
         transcript.extend_from_slice(&self.address_seed_sha256);
-        transcript.extend_from_slice(&max_epoch.to_be_bytes());
+        transcript.extend_from_slice(&self.max_epoch.to_be_bytes());
         append_length_prefixed_padded_bytes(
             &mut transcript,
             self.ext_iss_ascii.as_bytes(),
@@ -784,11 +790,38 @@ impl ZkLoginInputsV2 {
     }
 }
 
-/// Versioned inputs for the extended zkLogin verifier.
+/// Versioned inputs for the extended zkLogin verifier: the zkp bundle of a zkLogin signature.
+/// BCS writes the variant index first. This byte is the zkp bundle flag. It selects the proof
+/// system, the curve, the verifying key and the fields. The address does not commit to it.
+/// The V2 prover returns the BCS bytes as `zkpBundleBcs`, so wallets need no change for a new
+/// variant. Each variant must give the issuer, the key ID, the address seed and the max epoch.
 #[derive(Debug, Clone, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
 pub enum VersionedZkLoginInputs {
-    /// Inputs for the V2 circuit.
+    /// 0x00: Groth16 on BN254, with the V2 circuit and its verifying key.
     V2(ZkLoginInputsV2),
+}
+
+impl VersionedZkLoginInputs {
+    /// Check the issuer and header against the circuit limits, then extract the issuer and key ID.
+    pub fn parse_iss_and_kid(&self) -> Result<(String, String), FastCryptoError> {
+        match self {
+            VersionedZkLoginInputs::V2(inputs) => inputs.parse_iss_and_kid(),
+        }
+    }
+
+    /// Return the 32-byte SHA-256 address seed.
+    pub fn address_seed_sha256(&self) -> &[u8; 32] {
+        match self {
+            VersionedZkLoginInputs::V2(inputs) => inputs.address_seed_sha256(),
+        }
+    }
+
+    /// Return the last epoch of the ephemeral key. The proof binds this value.
+    pub fn max_epoch(&self) -> u64 {
+        match self {
+            VersionedZkLoginInputs::V2(inputs) => inputs.max_epoch(),
+        }
+    }
 }
 
 /// The struct for zk login proof.

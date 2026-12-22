@@ -480,11 +480,10 @@ pub fn verify_zk_login_v1(
 ///
 /// Supply trusted issuer keys in `all_jwk`. Verify the ephemeral signature and compute
 /// `eph_pubkey_hash` as BLAKE2b-256 over the scheme flag followed by the same public key bytes.
-/// Check `max_epoch` against the current epoch. Derive the zkLogin address from the parsed
-/// issuer and the 32-byte address seed, then compare it with the expected signer address.
+/// Check `inputs.max_epoch()` against the current epoch. Derive the zkLogin address from the
+/// parsed issuer and the 32-byte address seed, then compare it with the expected signer address.
 pub fn verify_versioned_zk_login(
     inputs: &VersionedZkLoginInputs,
-    max_epoch: u64,
     eph_pubkey_hash: &[u8; 32],
     all_jwk: &ImHashMap<JwkId, JWK>,
     env: &ZkLoginEnv,
@@ -496,8 +495,7 @@ pub fn verify_versioned_zk_login(
             jwk.validate()?;
 
             let modulus = jwk.decode_modulus_v2()?;
-            let all_inputs_hash =
-                inputs_v2.calculate_all_inputs_hash(eph_pubkey_hash, &modulus, max_epoch)?;
+            let all_inputs_hash = inputs_v2.calculate_all_inputs_hash(eph_pubkey_hash, &modulus)?;
             let proof = inputs_v2.get_proof()?;
 
             match verify_zk_login_proof_with_fixed_vk(
