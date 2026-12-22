@@ -1,8 +1,7 @@
 // Copyright (c) 2022, Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::types::get_uniform_value;
-use fastcrypto::groups::GroupElement;
+use std::ops::AddAssign;
 
 /// Lazy evaluation of Pascal matrix-vector multiplication, returning one element at a time.
 /// Computing the next element takes O(h) group additions, where h is the height of the input column.
@@ -13,7 +12,7 @@ pub struct LazyPascalVectorMultiplier<C> {
     counter: usize,
 }
 
-impl<C: GroupElement> LazyPascalVectorMultiplier<C> {
+impl<C: Copy + AddAssign> LazyPascalVectorMultiplier<C> {
     /// Create a new lazy Pascal vector iterator that will yield `height` elements.
     /// Panics if the input vector is shorter than `height` or if `height` is zero.
     pub fn new(height: usize, vector: Vec<C>) -> Self {
@@ -31,16 +30,16 @@ impl<C: GroupElement> LazyPascalVectorMultiplier<C> {
     }
 }
 
-impl<C: GroupElement> Iterator for LazyPascalVectorMultiplier<C> {
+impl<C: Copy + AddAssign> Iterator for LazyPascalVectorMultiplier<C> {
     type Item = C;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.counter >= self.height {
             return None;
         }
-        for j in (0..self.buffer.len()).rev().skip(1) {
-            let term = self.buffer[j + 1];
-            *self.buffer.get_mut(j).unwrap() += term;
+        for j in (1..self.buffer.len()).rev() {
+            let term = self.buffer[j];
+            self.buffer[j - 1] += term;
         }
         self.counter += 1;
         Some(self.buffer[0])
@@ -52,7 +51,7 @@ impl<C: GroupElement> Iterator for LazyPascalVectorMultiplier<C> {
     }
 }
 
-impl<C: GroupElement> ExactSizeIterator for LazyPascalVectorMultiplier<C> {}
+impl<C: Copy + AddAssign> ExactSizeIterator for LazyPascalVectorMultiplier<C> {}
 
 /// Lazy evaluation of Pascal matrix multiplication, returning one element at a time.
 /// Computing the next element takes O(h) group additions, where h is the height of the given columns.
@@ -63,19 +62,21 @@ pub struct LazyPascalMatrixMultiplier<C> {
     current_vector: LazyPascalVectorMultiplier<C>,
 }
 
-impl<C: GroupElement> LazyPascalMatrixMultiplier<C> {
+impl<C: Copy + AddAssign> LazyPascalMatrixMultiplier<C> {
     /// Create a new lazy Pascal matrix iterator that will yield `height * columns.len()` elements.
     /// Panics if
     /// * `columns` is empty,
     /// * if the columns are not all of the same length that is at least `height`,
     /// * if `height` is zero.
     pub fn new(height: usize, columns: Vec<Vec<C>>) -> Self {
-        let width = get_uniform_value(columns.iter().map(Vec::len)).unwrap();
-        assert!(height <= width && height > 0);
         let mut buffers = columns;
+        let last = buffers.pop().unwrap();
+        for column in buffers.iter() {
+            assert!(column.len() == last.len());
+        }
         Self {
             height,
-            current_vector: LazyPascalVectorMultiplier::new(height, buffers.pop().unwrap()),
+            current_vector: LazyPascalVectorMultiplier::new(height, last),
             buffers,
         }
     }
@@ -85,16 +86,16 @@ impl<C: GroupElement> LazyPascalMatrixMultiplier<C> {
     }
 }
 
-impl<C: GroupElement> Iterator for LazyPascalMatrixMultiplier<C> {
+impl<C: Copy + AddAssign> Iterator for LazyPascalMatrixMultiplier<C> {
     type Item = C;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.current_vector.next().or_else(|| {
-            self.buffers.pop().and_then(|v| {
-                self.current_vector = LazyPascalVectorMultiplier::new(self.height, v);
-                self.next()
-            })
-        })
+        if self.current_vector.remaining() == 0 {
+            if let Some(column) = self.buffers.pop() {
+                self.current_vector = LazyPascalVectorMultiplier::new(self.height, column);
+            }
+        }
+        self.current_vector.next()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -103,7 +104,7 @@ impl<C: GroupElement> Iterator for LazyPascalMatrixMultiplier<C> {
     }
 }
 
-impl<C: GroupElement> ExactSizeIterator for LazyPascalMatrixMultiplier<C> {}
+impl<C: Copy + AddAssign> ExactSizeIterator for LazyPascalMatrixMultiplier<C> {}
 
 #[test]
 fn test_small_lazy_pascal_vector() {

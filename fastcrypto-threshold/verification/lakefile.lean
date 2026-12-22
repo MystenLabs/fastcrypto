@@ -13,3 +13,9 @@ package «fastcrypto-threshold-verification» where
 @[default_target]
 lean_lib knapsack_weight_reduction where
   globs := #[.submodules `knapsack_weight_reduction]
+
+@[default_target]
+lean_lib pascal_matrix where
+  globs := #[.submodules `pascal_matrix]
+  -- Its files import Mathlib, which uses the module system, without being modules themselves.
+  allowNonModules := true
