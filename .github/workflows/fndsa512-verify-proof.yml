@@ -1,0 +1,58 @@
+# THIS FILE IS AI-ONLY
+name: FN-DSA-512 Verify Lean Proof
+
+# Checks the Lean proofs in `fastcrypto-pq/verification/fndsa512_verify` against
+# the current Rust code, with `lean-proof.yml`.
+
+on:
+  pull_request:
+    paths:
+      - fastcrypto-pq/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/fndsa512-verify-proof.yml
+      - .github/workflows/lean-proof.yml
+  push:
+    branches: [main]
+    paths:
+      - fastcrypto-pq/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/fndsa512-verify-proof.yml
+      - .github/workflows/lean-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    uses: ./.github/workflows/lean-proof.yml
+    with:
+      proof_dir: fastcrypto-pq/verification
+      module: fndsa512_verify
+      theorems: >-
+        FNDSA512VerifyProofs.public_key_decoding_does_not_panic
+        FNDSA512VerifyProofs.signature_verification_does_not_panic
+        FNDSA512VerifyProofs.shake256_does_not_panic
+        FNDSA512VerifyProofs.compute_mu_does_not_panic
+        FNDSA512VerifyProofs.hash_to_point_does_not_panic
+        FNDSA512VerifyProofs.modq_decode_does_not_panic
+        FNDSA512VerifyProofs.mq_arithmetic_does_not_panic
+        FNDSA512VerifyProofs.mqpoly_ext_to_int_does_not_panic
+        FNDSA512VerifyProofs.mqpoly_int_to_ext_does_not_panic
+        FNDSA512VerifyProofs.mqpoly_signed_to_ext_does_not_panic
+        FNDSA512VerifyProofs.mqpoly_NTT_does_not_panic
+        FNDSA512VerifyProofs.mqpoly_mul_ntt_does_not_panic
+        FNDSA512VerifyProofs.mqpoly_sub_int_does_not_panic
+        FNDSA512VerifyProofs.sqnorm_does_not_panic
+      axioms: >-
+        core.num.U32.wrapping_neg
+        fn_dsa_comm.codec.comp_decode
+        core.option.Option.Insts.CoreOpsTry_traitTry.branch
+        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
+      allow_bv_decide: true
