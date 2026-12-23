@@ -5,6 +5,8 @@ extend-exclude = [
     # Test vectors and data files.
     "*.json",
     "fastcrypto-threshold/src/weight_reduction/data/",
+    # Lean translations made by Aeneas, which keep the names of the Rust code they translate.
+    "*/verification/*/Generated/",
 ]
 
 [default]

@@ -44,6 +44,14 @@ on:
           `Quot.sound`: the functions that the translation leaves undefined.
         required: true
         type: string
+      allow_bv_decide:
+        description: >-
+          Whether the theorems may depend on the axioms that Lean's `bv_decide` adds, whose names
+          contain `_native.bv_decide`. Each states that compiled Lean code accepted the certificate
+          of a SAT solver, so such a proof trusts the Lean compiler.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -127,6 +135,7 @@ jobs:
         env:
           THEOREMS: ${{ inputs.theorems }}
           AXIOMS: ${{ inputs.axioms }}
+          ALLOW_BV_DECIDE: ${{ inputs.allow_bv_decide }}
         run: |
           set -euo pipefail
           python3 - "$RUNNER_TEMP/lake-build.log" <<'EOF'
@@ -136,6 +145,7 @@ jobs:
           reports = {name: [a.strip() for a in axioms.split(",") if a.strip()]
                      for name, axioms in re.findall(r"'(\S+)' depends on axioms: \[([^\]]*)\]", log)}
           reports.update({name: [] for name in re.findall(r"'(\S+)' does not depend on any axioms", log)})
+          bv_decide = os.environ["ALLOW_BV_DECIDE"] == "true"
           failed = False
           for theorem in os.environ["THEOREMS"].split():
               if theorem not in reports:
@@ -143,6 +153,8 @@ jobs:
                   failed = True
                   continue
               for axiom in reports[theorem]:
+                  if bv_decide and "._native.bv_decide." in axiom:
+                      continue
                   if axiom not in allowed:
                       print(f"::error::{theorem} depends on the axiom {axiom}, which is not allowed.")
                       failed = True
