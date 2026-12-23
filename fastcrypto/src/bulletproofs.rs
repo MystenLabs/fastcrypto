@@ -27,6 +27,7 @@ use bulletproofs::{BulletproofGens, RangeProof as ExternalRangeProof};
 use itertools::Itertools;
 use lazy_static::lazy_static;
 use merlin::Transcript;
+use rand_core_compat::Rng06;
 use std::borrow::Cow;
 
 /// Batches up to this size are served from `GENS`.
@@ -110,7 +111,7 @@ impl RangeProof {
             values,
             &blindings.iter().map(Blinding::to_dalek).collect_vec(),
             bits,
-            rng,
+            &mut Rng06(rng),
         )
         .map(|(proof, _)| RangeProof(proof))
         .map_err(|_| GeneralOpaqueError)
@@ -135,7 +136,7 @@ impl RangeProof {
                     .map(PedersenCommitment::to_dalek)
                     .collect_vec(),
                 bits,
-                rng,
+                &mut Rng06(rng),
             )
             .map_err(|_| InvalidProof)
     }
