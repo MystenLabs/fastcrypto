@@ -7,7 +7,9 @@
 //!     (i) the XMSS tree's address (layer & tree), and
 //!     (ii) the WOTS+ keypair address within the XMSS tree.
 
-use crate::sphincs::hash::tweakable_hash;
+use digest::Digest;
+
+use crate::sphincs::hash::TweakableHasher;
 use crate::sphincs::utils::{bits_to_base, bytes_to_bits};
 use crate::sphincs::{Adrs, AdrsType};
 
@@ -119,66 +121,81 @@ fn wots_sub_adrs(adrs: Adrs, t: AdrsType) -> Adrs {
 //             Chain primitives (FIPS 205 Algorithm 5)
 // ------------------------------------------------------------------
 
-fn chain(input: &[u8], i: u16, s: u16, pk_seed: &[u8], adrs: Adrs) -> Vec<u8> {
-    let mut tmp = input.to_vec();
+/// Advance `buf[..n]` along a WOTS+ chain from step `i` for `s` steps in-place.
+#[inline]
+fn chain_in_place(hasher: &TweakableHasher, buf: &mut [u8], i: u16, s: u16, adrs: Adrs) {
+    let n = hasher.n();
+    let mut next = [0u8; 32];
     for j in i..(i + s) {
-        tmp = tweakable_hash(pk_seed, adrs.with_hash_address(j), &tmp);
+        hasher.hash_into(adrs.with_hash_address(j), &buf[..n], &mut next[..n]);
+        buf[..n].copy_from_slice(&next[..n]);
     }
-    tmp
 }
 
-/// Advance each per-element input along its WOTS+ chain from `start(i)` to
-/// `end(i)` and collect the results. Used by `wots_pk_gen` (0 → w-1),
-/// `wots_sign` (0 → msg_digit), and `wots_pk_from_sig` (msg_digit → w-1).
-/// Coerces `adrs` to WOTS_HASH type internally, so callers may pass any type.
-fn chain_all(
+// ------------------------------------------------------------------
+//           Public & crate-internal API (FIPS 205 Algorithms 6, 7, 8)
+// ------------------------------------------------------------------
+
+pub(crate) fn wots_pk_gen_with_hasher(
     params: &WotsParams,
-    pk_seed: &[u8],
+    sk_seed: &[u8],
+    hasher: &TweakableHasher,
     adrs: Adrs,
-    inputs: &[Vec<u8>],
-    range: impl Fn(usize) -> (u16, u16),
-) -> Vec<Vec<u8>> {
-    let adrs = wots_sub_adrs(adrs, AdrsType::WotsHash);
-    (0..params.num_elements() as usize)
-        .map(|i| {
-            let (start, end) = range(i);
-            chain(
-                &inputs[i],
-                start,
-                end - start,
-                pk_seed,
-                adrs.with_chain_address(i as u32),
-            )
-        })
-        .collect()
-}
-
-// ------------------------------------------------------------------
-//           Secret-key derivation & chain-PK compression
-// ------------------------------------------------------------------
-
-/// Derive all `num_elements` WOTS+ secret keys for this key-pair.
-/// Each sk[i] = PRF(pk_seed, WOTS_PRF_ADRS(kp, chain=i), sk_seed).
-fn gen_sks(params: &WotsParams, sk_seed: &[u8], pk_seed: &[u8], adrs: Adrs) -> Vec<Vec<u8>> {
+) -> Vec<u8> {
+    let n = hasher.n();
     let sk_adrs = wots_sub_adrs(adrs, AdrsType::WotsPrf);
-    (0..params.num_elements())
-        .map(|i| tweakable_hash(pk_seed, sk_adrs.with_chain_address(i), sk_seed))
-        .collect()
-}
+    let hash_adrs = wots_sub_adrs(adrs, AdrsType::WotsHash);
+    let mut pk_hasher = hasher.start_hash(wots_sub_adrs(adrs, AdrsType::WotsPk));
 
-fn compress_chain_pks(pks: Vec<Vec<u8>>, pk_seed: &[u8], adrs: Adrs) -> Vec<u8> {
-    let wots_pk_adrs = wots_sub_adrs(adrs, AdrsType::WotsPk);
-    tweakable_hash(pk_seed, wots_pk_adrs, &pks.concat())
-}
+    let mut buf = [0u8; 32];
+    for i in 0..params.num_elements() {
+        hasher.hash_into(sk_adrs.with_chain_address(i), sk_seed, &mut buf[..n]);
+        chain_in_place(
+            hasher,
+            &mut buf[..n],
+            0,
+            params.w - 1,
+            hash_adrs.with_chain_address(i),
+        );
+        pk_hasher.update(&buf[..n]);
+    }
 
-// ------------------------------------------------------------------
-//             Public API (FIPS 205 Algorithms 6, 7, 8)
-// ------------------------------------------------------------------
+    let mut pk = vec![0u8; n];
+    hasher.finalize_into(pk_hasher, &mut pk);
+    pk
+}
 
 pub fn wots_pk_gen(params: &WotsParams, sk_seed: &[u8], pk_seed: &[u8], adrs: Adrs) -> Vec<u8> {
-    let sks = gen_sks(params, sk_seed, pk_seed, adrs);
-    let chain_pks = chain_all(params, pk_seed, adrs, &sks, |_| (0, params.w - 1));
-    compress_chain_pks(chain_pks, pk_seed, adrs)
+    wots_pk_gen_with_hasher(params, sk_seed, &TweakableHasher::new(pk_seed), adrs)
+}
+
+pub(crate) fn wots_sign_with_hasher(
+    params: &WotsParams,
+    sk_seed: &[u8],
+    hasher: &TweakableHasher,
+    adrs: Adrs,
+    msg: &[u8],
+) -> WotsSignature {
+    let n = hasher.n();
+    let msg_digits = encode_message(params, msg);
+    let sk_adrs = wots_sub_adrs(adrs, AdrsType::WotsPrf);
+    let hash_adrs = wots_sub_adrs(adrs, AdrsType::WotsHash);
+
+    let chains = (0..params.num_elements() as usize)
+        .map(|i| {
+            let mut val = vec![0u8; n];
+            hasher.hash_into(sk_adrs.with_chain_address(i as u32), sk_seed, &mut val);
+            chain_in_place(
+                hasher,
+                &mut val,
+                0,
+                msg_digits[i] as u16,
+                hash_adrs.with_chain_address(i as u32),
+            );
+            val
+        })
+        .collect();
+    WotsSignature(chains)
 }
 
 pub fn wots_sign(
@@ -188,11 +205,44 @@ pub fn wots_sign(
     adrs: Adrs,
     msg: &[u8],
 ) -> WotsSignature {
+    wots_sign_with_hasher(params, sk_seed, &TweakableHasher::new(pk_seed), adrs, msg)
+}
+
+pub(crate) fn wots_pk_from_sig_with_hasher(
+    params: &WotsParams,
+    sig: &WotsSignature,
+    msg: &[u8],
+    hasher: &TweakableHasher,
+    adrs: Adrs,
+) -> Vec<u8> {
+    assert_eq!(
+        sig.0.len(),
+        params.num_elements() as usize,
+        "sig length doesn't match params"
+    );
+    let n = hasher.n();
     let msg_digits = encode_message(params, msg);
-    let sks = gen_sks(params, sk_seed, pk_seed, adrs);
-    WotsSignature(chain_all(params, pk_seed, adrs, &sks, |i| {
-        (0, msg_digits[i] as u16)
-    }))
+    let hash_adrs = wots_sub_adrs(adrs, AdrsType::WotsHash);
+    let mut pk_hasher = hasher.start_hash(wots_sub_adrs(adrs, AdrsType::WotsPk));
+
+    let mut buf = [0u8; 32];
+    for (i, sig_elem) in sig.0.iter().enumerate() {
+        assert_eq!(sig_elem.len(), n, "wots sig element length doesn't match n");
+        buf[..n].copy_from_slice(sig_elem);
+        let start = msg_digits[i] as u16;
+        chain_in_place(
+            hasher,
+            &mut buf[..n],
+            start,
+            (params.w - 1) - start,
+            hash_adrs.with_chain_address(i as u32),
+        );
+        pk_hasher.update(&buf[..n]);
+    }
+
+    let mut pk = vec![0u8; n];
+    hasher.finalize_into(pk_hasher, &mut pk);
+    pk
 }
 
 pub fn wots_pk_from_sig(
@@ -202,16 +252,7 @@ pub fn wots_pk_from_sig(
     pk_seed: &[u8],
     adrs: Adrs,
 ) -> Vec<u8> {
-    assert_eq!(
-        sig.0.len(),
-        params.num_elements() as usize,
-        "sig length doesn't match params"
-    );
-    let msg_digits = encode_message(params, msg);
-    let pks = chain_all(params, pk_seed, adrs, &sig.0, |i| {
-        (msg_digits[i] as u16, params.w - 1)
-    });
-    compress_chain_pks(pks, pk_seed, adrs)
+    wots_pk_from_sig_with_hasher(params, sig, msg, &TweakableHasher::new(pk_seed), adrs)
 }
 
 #[cfg(test)]
